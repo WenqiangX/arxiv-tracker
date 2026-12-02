@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Wrapper so the bundled venv is always used.
+#
+# Looks in both layouts, so the same script works if this folder is ever used
+# from a shell on Windows (Git Bash, WSL): CPython puts the interpreter in
+# .venv/bin on Unix and .venv/Scripts on Windows.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+py=""
+for cand in "$here/.venv/bin/python" "$here/.venv/Scripts/python.exe"; do
+  if [[ -x "$cand" ]]; then py="$cand"; break; fi
+done
+
+if [[ -z "$py" ]]; then
+  echo "venv missing. create it with:" >&2
+  echo "  ./setup.sh" >&2
+  echo "or by hand:" >&2
+  echo "  python3 -m venv '$here/.venv' && '$here/.venv/bin/pip' install scikit-learn flask" >&2
+  exit 1
+fi
+
+export PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}"
+# UTF-8 regardless of the host locale; the notes and titles are Chinese.
+export PYTHONUTF8=1
+exec "$py" -m tracker "$@"

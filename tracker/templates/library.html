@@ -1,0 +1,201 @@
+{% extends "base.html" %}
+{% set page = 'library' %}
+{% block title %}论文库 · arXiv Tracker{% endblock %}
+
+{% block headright %}
+  <span class="meta">{{ total }} 篇 · 同步于 {{ updated }}</span>
+  <select id="sort">
+    <option value="pub-desc">按 arXiv 时间（新→旧）</option>
+    <option value="pub-asc">按 arXiv 时间（旧→新）</option>
+    <option value="added-desc">按收藏时间（新→旧）</option>
+    <option value="title">按标题</option>
+  </select>
+  <button id="retag" title="重新套用词表；手改过的 tag 不会被覆盖">重新打标</button>
+{% endblock %}
+
+{% block body %}
+<div class="note">
+  tag 来自 <code>tracker/vocab.py</code> 的受控词表，按
+  <span class="tag f-type">类型</span>
+  <span class="tag f-direction">方向</span>
+  <span class="tag f-technique">技术</span>
+  三类划分，每篇最多 4 个主 tag（淡色的是次要匹配，也参与筛选）。
+  改 <code>data/library.json</code> 里的 <code>tags</code> 即可覆盖，之后同步和重新打标都不会动它。
+  {% if undated %}<br>有 {{ undated }} 篇缺少 arXiv 时间，未计入。{% endif %}
+</div>
+
+<h2>Tag 云<span class="meta"> — 点击筛选，可多选（取交集）</span></h2>
+<div class="cloud" id="cloud">
+  {% for c in cloud %}
+  <span class="c tag-{{ c.facet }}" data-tag="{{ c.tag }}"
+        style="font-size:{{ c.weight }}em"
+        title="{{ c.facet }} · {{ c.n }} 篇">{{ c.tag }}<small>{{ c.n }}</small></span>
+  {% endfor %}
+</div>
+
+<div class="tabs" style="margin-top:14px">
+  <button class="tab on" data-facet="all">全部 tag</button>
+  {% for f in facets %}<button class="tab" data-facet="{{ f }}">{{ f }}</button>{% endfor %}
+  <span class="spacer"></span>
+  <button class="tab" id="clear" style="display:none">清除筛选 <span id="selcount"></span></button>
+</div>
+
+<h2 id="count">{{ total }} 篇</h2>
+<div id="list">
+{% for r in rows %}
+  <article class="card paper" data-id="{{ r.arxiv_id }}"
+           data-pub="{{ r.published }}" data-added="{{ r.added }}"
+           data-title="{{ r.title|lower }}"
+           data-tags="{{ (r.tags + r.tags_secondary)|join(' ') }}">
+    <div class="sub">
+      <a href="{{ r.url }}" target="_blank" rel="noopener"><b>{{ r.title }}</b></a>
+    </div>
+    <div class="sub" style="margin-top:4px">
+      <span class="pill">{{ r.arxiv_id }}</span>
+      <span class="pill {{ 'cv' if r.primary=='cs.CV' else ('ro' if r.primary=='cs.RO' else '') }}">{{ r.primary }}</span>
+      <span title="arXiv 提交时间">arXiv {{ r.published or '—' }}</span>
+      {% if r.added %}<span class="meta" title="你收藏的时间">收藏 {{ r.added }}</span>{% endif %}
+      {% if r.manual %}<span class="pill" style="color:var(--ok)">手改 tag</span>{% endif %}
+    </div>
+    {% if r.note %}<div style="margin-top:7px;font-size:13px;color:var(--fg2)">{{ r.note }}</div>{% endif %}
+    <div class="tags" style="margin-top:8px">
+      {% for t in r.tags %}<span class="tag f-{{ t|facet }}" data-tag="{{ t }}">{{ t }}</span>{% endfor %}
+      {% for t in r.tags_secondary %}<span class="tag f-{{ t|facet }} sec" data-tag="{{ t }}">{{ t }}</span>{% endfor %}
+      <button class="edit" title="改这篇的主 tag（会标记为手改，同步时不会被覆盖）">✎</button>
+      <button class="drop" title="从论文库删除（会生成墓碑，同步到另一台机器）">🗑</button>
+    </div>
+  </article>
+{% endfor %}
+</div>
+{% if not rows %}
+<div class="empty">论文库是空的。先跑一次：<br><br><code>./arxiv-tracker sync</code></div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+// let, not const: deleting a paper rebuilds this list.
+let cards = [...document.querySelectorAll('.paper')];
+const list = document.getElementById('list');
+const selected = new Set();
+let facet = 'all';
+// tag -> facet, so edited tags keep their colour without a page reload
+const FACET = {{ facet_map|tojson }};
+
+function render(){
+  let shown = 0;
+  cards.forEach(c=>{
+    const tags = c.dataset.tags.split(' ');
+    const hit = [...selected].every(t=>tags.includes(t));
+    c.classList.toggle('hidden', !hit);
+    if(hit) shown++;
+  });
+  document.getElementById('count').textContent =
+    shown + ' 篇' + (selected.size ? ' · 筛选：' + [...selected].join(' + ') : '');
+  const clear = document.getElementById('clear');
+  clear.style.display = selected.size ? '' : 'none';
+  document.getElementById('selcount').textContent = selected.size ? '(' + selected.size + ')' : '';
+  document.querySelectorAll('#cloud .c').forEach(c=>
+    c.classList.toggle('on', selected.has(c.dataset.tag)));
+  document.querySelectorAll('.paper .tag').forEach(t=>
+    t.classList.toggle('on', selected.has(t.dataset.tag)));
+}
+
+function toggleTag(t){
+  selected.has(t) ? selected.delete(t) : selected.add(t);
+  render();
+}
+
+document.getElementById('cloud').addEventListener('click', e=>{
+  const c = e.target.closest('.c');
+  if(c) toggleTag(c.dataset.tag);
+});
+list.addEventListener('click', e=>{
+  const t = e.target.closest('.tag');
+  if(t && t.dataset.tag) toggleTag(t.dataset.tag);
+});
+document.getElementById('clear').onclick = ()=>{ selected.clear(); render(); };
+
+// Inline tag editing. Writes the same field you would edit in library.json and
+// marks the paper manual, so sync and retag leave it alone afterwards.
+list.addEventListener('click', async e=>{
+  const btn = e.target.closest('button.edit');
+  if(!btn) return;
+  const card = btn.closest('.paper');
+  const row = btn.parentElement;
+  const current = [...row.querySelectorAll('.tag:not(.sec)')].map(t=>t.dataset.tag);
+  const next = prompt('主 tag，空格分隔，最多 4 个：', current.join(' '));
+  if(next === null) return;
+  const tags = next.trim().split(/\s+/).filter(Boolean).slice(0, 4);
+  try{
+    const j = await postJSON('/api/paper-tags', {arxiv_id: card.dataset.id, tags});
+    const sec = [...row.querySelectorAll('.tag.sec')].map(t=>t.dataset.tag);
+    row.querySelectorAll('.tag').forEach(t=>t.remove());
+    for(const t of j.tags.concat(sec)){
+      const s = document.createElement('span');
+      s.className = 'tag f-' + (FACET[t] || 'custom') + (j.tags.includes(t) ? '' : ' sec');
+      s.dataset.tag = t; s.textContent = t;
+      row.insertBefore(s, btn);
+    }
+    card.dataset.tags = j.tags.concat(sec).join(' ');
+    toast('已保存：' + j.tags.join(' '));
+    render();
+  }catch(err){ toast('保存失败：' + err.message); }
+});
+
+// Deleting writes a tombstone rather than removing the record, so the deletion
+// travels to the other machine instead of looking like "never seen it there".
+list.addEventListener('click', async e=>{
+  const btn = e.target.closest('button.drop');
+  if(!btn) return;
+  const card = btn.closest('.paper');
+  const id = card.dataset.id;
+  const title = (card.querySelector('b') || {}).textContent || id;
+  if(!confirm('从论文库删除这篇？\n\n' + title +
+              '\n\n会记录一条删除标记，下次同步时另一台机器上也会删掉。')) return;
+  try{
+    await postJSON('/api/drop', {arxiv_id: id});
+    card.remove();
+    cards = [...list.querySelectorAll('.paper')];
+    toast('已删除 ' + id + '，同步后在另一台机器上也会消失');
+    render();
+  }catch(err){ toast('删除失败：' + err.message); }
+});
+
+document.querySelectorAll('.tab[data-facet]').forEach(b=>{
+  b.onclick = ()=>{
+    document.querySelectorAll('.tab[data-facet]').forEach(x=>x.classList.remove('on'));
+    b.classList.add('on');
+    facet = b.dataset.facet;
+    document.querySelectorAll('#cloud .c').forEach(c=>{
+      c.classList.toggle('hidden', facet !== 'all' && !c.classList.contains('tag-' + facet));
+    });
+  };
+});
+
+document.getElementById('sort').onchange = e=>{
+  const how = e.target.value;
+  const sorted = [...cards].sort((a,b)=>{
+    if(how === 'title') return a.dataset.title.localeCompare(b.dataset.title);
+    if(how === 'added-desc') return (b.dataset.added || '').localeCompare(a.dataset.added || '');
+    const d = (a.dataset.pub || '').localeCompare(b.dataset.pub || '');
+    return how === 'pub-asc' ? d : -d;
+  });
+  sorted.forEach(c=>list.appendChild(c));
+};
+
+document.getElementById('retag').onclick = async e=>{
+  e.target.disabled = true; e.target.textContent = '打标中…';
+  try{
+    const j = await postJSON('/api/retag', {retag:true});
+    toast(`完成：${j.total} 篇，${j.retagged} 篇 tag 有变化，刷新中…`);
+    setTimeout(()=>location.reload(), 1100);
+  }catch(err){
+    toast('失败：' + err.message);
+    e.target.disabled = false; e.target.textContent = '重新打标';
+  }
+};
+
+render();
+</script>
+{% endblock %}

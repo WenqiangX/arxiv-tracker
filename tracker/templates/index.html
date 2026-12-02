@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{% set page = 'review' %}
+{% block title %}本周筛选 · arXiv Tracker{% endblock %}
+
+{% block head %}
+<style>
+.card{border-left:3px solid var(--line)}
+.card.cursor{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.card[data-label=accept]{border-left-color:var(--ok)}
+.card[data-label=reject]{border-left-color:var(--no);opacity:.5}
+.top{display:flex;gap:12px;align-items:flex-start}
+.score{flex:0 0 58px;text-align:center;background:var(--panel2);border-radius:8px;padding:6px 0}
+.score b{display:block;font-size:17px;line-height:1.1}
+.score span{font-size:9px;color:var(--dim2);letter-spacing:.04em}
+.title{font-size:15px;font-weight:600;margin:0 0 4px}
+.authors{font-size:12px;color:var(--dim2);margin-top:3px}
+.abs{margin-top:9px;font-size:13px;color:var(--fg2);max-height:4.8em;overflow:hidden;
+  position:relative;cursor:pointer}
+.abs.open{max-height:none}
+.abs:not(.open):after{content:"";position:absolute;left:0;right:0;bottom:0;height:1.8em;
+  background:linear-gradient(transparent,var(--panel))}
+.why{margin-top:9px;display:flex;gap:5px;flex-wrap:wrap}
+.term{font-size:11px;background:var(--term-bg);color:var(--term-fg);
+  border:1px solid var(--term-line);border-radius:4px;padding:1px 6px}
+.nn{margin-top:9px;font-size:12px;color:var(--dim);border-top:1px dashed var(--line);padding-top:8px}
+.nn ul{margin:4px 0 0;padding-left:16px}
+.nn li{margin:2px 0}
+.nn .sim{color:var(--dim2);font-size:11px}
+.acts{margin-top:11px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.acts input{flex:1;min-width:180px;background:var(--bg);border:1px solid var(--line);
+  color:var(--fg);border-radius:6px;padding:6px 9px;font:inherit}
+.b-ok[data-on="1"]{background:var(--ok);border-color:var(--ok);color:var(--on-ok);font-weight:600}
+.b-no[data-on="1"]{background:var(--no);border-color:var(--no);color:var(--on-no);font-weight:600}
+</style>
+{% endblock %}
+
+{% block headright %}
+  <span class="meta">{{ categories }} · 生成于 {{ generated }}</span>
+  <span class="meta" id="counts"></span>
+  <button id="rerank" title="用刚才的标注重新排序剩余论文">重新排序</button>
+  <button id="export" title="把已接受的论文按原格式追加到 Paper_Reading.txt">导出到 txt</button>
+{% endblock %}
+
+{% block headbottom %}
+<div class="tabs">
+  <button class="tab on" data-f="pending">待确认 <span id="n-pending"></span></button>
+  <button class="tab" data-f="accept">已接受 <span id="n-accept"></span></button>
+  <button class="tab" data-f="reject">已拒绝 <span id="n-reject"></span></button>
+  <button class="tab" data-f="all">全部 {{ items|length }}</button>
+</div>
+<div class="help">
+  <kbd>j</kbd>/<kbd>k</kbd> 移动 · <kbd>f</kbd> 感兴趣 · <kbd>d</kbd> 不感兴趣 ·
+  <kbd>u</kbd> 撤销 · <kbd>o</kbd> 打开 arXiv · <kbd>e</kbd> 展开摘要 ·
+  统计：{{ stats.get('positives','?') }} 正例 / {{ stats.get('candidates','?') }} 新论文
+</div>
+{% endblock %}
+
+{% block body %}
+{% if not items %}
+  <div class="empty">
+    队列是空的。先在终端跑一次：<br><br>
+    <code>./arxiv-tracker run --days 7</code>
+  </div>
+{% endif %}
+{% for it in items %}
+  <article class="card" data-id="{{ it.arxiv_id }}" data-label="{{ it.label or '' }}">
+    <div class="top">
+      <div class="score"><b>#{{ it.rank }}</b><span>TOP {{ it.top_pct }}%</span></div>
+      <div style="flex:1;min-width:0">
+        <p class="title"><a href="{{ it.url }}" target="_blank" rel="noopener">{{ it.title }}</a></p>
+        <div class="sub">
+          <span class="pill">{{ it.arxiv_id }}</span>
+          {% for c in it.listed_in or [] %}
+            <span class="pill {{ 'cv' if c=='cs.CV' else 'ro' }}">{{ c }}</span>
+          {% endfor %}
+          {% if it.announced %}<span>{{ it.announced }}</span>{% endif %}
+          <span>knn {{ it.knn }} · clf {{ it.clf }}</span>
+          {% if it.comment %}<span style="color:var(--warn)">{{ it.comment[:70] }}</span>{% endif %}
+        </div>
+        <div class="authors">{{ (it.authors or [])|join(', ') }}</div>
+      </div>
+    </div>
+
+    {% if it.why %}
+    <div class="why">{% for t in it.why %}<span class="term">{{ t }}</span>{% endfor %}</div>
+    {% endif %}
+
+    <div class="abs">{{ it.abstract }}</div>
+
+    {% if it.neighbours %}
+    <div class="nn">和你读过的论文最接近：
+      <ul>
+      {% for n in it.neighbours %}
+        <li><a href="https://arxiv.org/abs/{{ n.arxiv_id }}" target="_blank"
+               rel="noopener">{{ n.title or n.arxiv_id }}</a>
+          <span class="sim">({{ n.sim }})</span>
+          {% if n.note %}<br><span class="sim">{{ n.note[:120] }}</span>{% endif %}
+        </li>
+      {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+
+    <div class="acts">
+      <button class="b-ok" data-on="{{ 1 if it.label=='accept' else 0 }}">✓ 感兴趣</button>
+      <button class="b-no" data-on="{{ 1 if it.label=='reject' else 0 }}">✗ 不感兴趣</button>
+      <input placeholder="备注（可选，会写进历史偏好集）" value="{{ it.note or '' }}">
+    </div>
+  </article>
+{% endfor %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='review.js') }}"></script>
+{% endblock %}

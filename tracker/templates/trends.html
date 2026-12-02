@@ -1,0 +1,233 @@
+{% extends "base.html" %}
+{% set page = 'trends' %}
+{% block title %}趋势与展望 · arXiv Tracker{% endblock %}
+
+{% macro spark(series) -%}
+  {%- set vals = series|map(attribute=1)|list -%}
+  {%- set hi = vals|max if vals else 1 -%}
+  <span class="spark" title="{{ series|map(attribute=0)|join(' ') }} → {{ vals|join(',') }}">
+  {%- for m, v in series -%}
+    <i class="{{ 'last' if loop.last }}" style="height:{{ (2 + 20 * v / (hi or 1))|round }}px"></i>
+  {%- endfor -%}
+  </span>
+{%- endmacro %}
+
+{% block headright %}
+  <span class="meta">{{ overview.total_papers }} 篇 · 基准日 {{ overview.anchor }}</span>
+  <select id="window">
+    {% for label, d in windows %}
+    <option value="{{ d }}" {{ 'selected' if d == days }}>{{ label }}（{{ d }}天）</option>
+    {% endfor %}
+  </select>
+{% endblock %}
+
+{% block body %}
+<div class="note">
+  统计口径：按论文的 <b>arXiv 提交时间</b>分窗，基准日取库里最新一篇的日期（{{ overview.anchor }}），
+  而不是今天——这样你某周没读论文不会被算成领域降温。
+  增长率 = 本窗口篇数相对前一个等长窗口的变化。
+  <br><b>这些趋势来自你自己的收藏</b>，反映的是「领域 ∩ 你的关注范围」，不等于整个领域的全貌。
+</div>
+
+{% if not tag %}
+<h2>各 tag 动向<span class="meta"> — 按占比变化排序，点击看详情</span></h2>
+<div class="note" style="margin-bottom:10px">
+  本窗口共 {{ overview.window_total }} 篇，前一窗口 {{ overview.prev_total }} 篇。
+  <b>看「占比变化」，别看「篇数增长」</b>：你的收藏对近期月份更密集，
+  会把所有基于篇数的增长率一起抬高；占比变化去掉了这个影响。
+</div>
+<table>
+  <thead><tr>
+    <th>tag</th><th>类别</th><th class="num">本窗口</th><th class="num">前窗口</th>
+    <th class="num">占比</th><th class="num">此前占比</th>
+    <th class="num">占比变化</th><th class="num">篇数增长</th><th>近 14 个月</th>
+  </tr></thead>
+  <tbody>
+  {% for r in overview.rows %}
+    <tr>
+      <td><a href="/trends?tag={{ r.tag }}&days={{ days }}">{{ r.tag }}</a>
+        {% if r.thin %}<span class="thin" title="窗口内样本少于 5 篇，数字不稳">·少样本</span>{% endif %}</td>
+      <td><span class="tag f-{{ r.facet }}">{{ r.facet }}</span></td>
+      <td class="num">{{ r.window_n }}</td>
+      <td class="num">{{ r.prev_n }}</td>
+      <td class="num">{{ r.share_now|pct }}</td>
+      <td class="num">{{ r.share_prev|pct }}</td>
+      <td class="num {{ 'up' if r.share_delta_pp > 0.5 else ('down' if r.share_delta_pp < -0.5 else 'flat') }}">
+        <b>{{ '%+.1f'|format(r.share_delta_pp) }}pp</b></td>
+      <td class="num flat">
+        {{ '—' if r.growth_pct is none else (('+' if r.growth_pct > 0 else '') ~ r.growth_pct ~ '%') }}</td>
+      <td>{{ spark(r.monthly) }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% if not overview.rows %}
+<div class="empty">还没有足够的数据。先跑 <code>./arxiv-tracker sync</code>。</div>
+{% endif %}
+
+{% else %}
+<div class="hrow" style="margin-bottom:14px">
+  <a href="/trends?days={{ days }}">← 返回全部 tag</a>
+  <span class="spacer"></span>
+  <span class="tag f-{{ trend.facet }}">{{ trend.facet }}</span>
+</div>
+<h2 style="font-size:19px;margin-top:0">{{ tag }}</h2>
+
+<div class="grid2">
+  <div class="box">
+    <h3>体量与走势</h3>
+    <div class="kv"><span>总篇数</span><b>{{ trend.total }}</b></div>
+    <div class="kv"><span>本窗口（{{ trend.window_days }} 天）</span><b>{{ trend.window_n }}</b></div>
+    <div class="kv"><span>前一等长窗口</span><b>{{ trend.prev_n }}</b></div>
+    <div class="kv"><span>占比变化<span class="meta">（可信指标）</span></span>
+      <b class="{{ 'up' if trend.share_delta_pp > 0.5 else ('down' if trend.share_delta_pp < -0.5 else 'flat') }}">
+      {{ '%+.2f'|format(trend.share_delta_pp) }}pp</b></div>
+    <div class="kv"><span>窗口占比 → 此前</span>
+      <b>{{ trend.share_prev|pct }} → {{ trend.share_now|pct }}</b></div>
+    <div class="kv"><span>篇数增长<span class="meta">（受收藏密度影响）</span></span>
+      <b class="flat">
+      {{ '—' if trend.growth_pct is none else (('+' if trend.growth_pct > 0 else '') ~ trend.growth_pct ~ '%') }}</b></div>
+    <div class="kv"><span>总体占比</span><b>{{ trend.share_all|pct }}</b></div>
+    <div class="kv"><span>动量（近 3 月 − 前 3 月，篇/月）</span>
+      <b class="{{ 'up' if outlook.momentum_3m and outlook.momentum_3m > 0 else ('down' if outlook.momentum_3m and outlook.momentum_3m < 0 else 'flat') }}">
+      {{ outlook.momentum_3m if outlook.momentum_3m is not none else '—' }}</b></div>
+    <div style="margin-top:10px">{{ spark(trend.monthly) }}
+      <span class="meta">{{ trend.monthly[0][0] if trend.monthly }} → {{ trend.monthly[-1][0] if trend.monthly }}</span></div>
+    {% if trend.thin %}<div class="caveat">窗口内只有 {{ trend.window_n }} 篇，增长率参考价值有限。</div>{% endif %}
+  </div>
+
+  <div class="box">
+    <h3>窗口内的特征词<span class="meta"> — 相对此前的对数几率</span></h3>
+    {% if trend.emerging_terms %}
+    <ul>
+      {% for term, score, n, before in trend.emerging_terms[:10] %}
+      <li>{{ term }} <span class="meta">({{ n }} 篇，此前 {{ before }} 篇)</span></li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="meta">窗口内样本不足，无法提取。</p>{% endif %}
+  </div>
+
+  <div class="box">
+    <h3>共现上升的 tag</h3>
+    {% if trend.rising_cotags %}
+    <ul>
+      {% for r in trend.rising_cotags %}
+      <li><a href="/trends?tag={{ r.tag }}&days={{ days }}">{{ r.tag }}</a>
+        <span class="meta">{{ r.n }} 篇，占比 {{ r.share_before|pct }} → {{ r.share_now|pct }}</span></li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="meta">没有共现数据。</p>{% endif %}
+  </div>
+
+  <div class="box">
+    <h3>新出现的说法<span class="meta"> — 只在最新 1/3 论文里出现过</span></h3>
+    {% if outlook.frontier_terms %}
+    <ul>
+      {% for f in outlook.frontier_terms[:10] %}
+      <li>{{ f.term }} <span class="meta">({{ f.n }} 篇)</span></li>
+      {% endfor %}
+    </ul>
+    {% if outlook.frontier_confidence != 'ok' %}
+    <div class="caveat">基准只有 {{ outlook.frontier_baseline_n }} 篇，"新"的判断不太可靠。</div>
+    {% endif %}
+    {% else %}
+    <p class="meta">
+      {% if outlook.frontier_baseline_n < 8 %}历史论文不足 8 篇，无法判断什么是新的。
+      {% else %}对照 {{ outlook.frontier_baseline_n }} 篇历史论文，没有确实新增的说法。{% endif %}
+    </p>
+    {% endif %}
+  </div>
+</div>
+
+<h2>有潜力的方向<span class="meta"> — 三类信号，都来自上面的统计</span></h2>
+<div class="box">
+  <h3>1. 尚未充分结合的交叉点</h3>
+  <p class="meta" style="margin-top:-4px">两个 tag 各自都常见，但同时出现的论文明显少于随机预期。
+    也可能只是因为它们本来就不相关，需要你判断。</p>
+  {% if outlook.white_space %}
+  <table>
+    <thead><tr><th>与</th><th class="num">实际</th><th class="num">随机预期</th>
+      <th class="num">lift</th><th class="num">该 tag 总篇数</th><th>首次共现</th></tr></thead>
+    <tbody>
+    {% for w in outlook.white_space %}
+      <tr><td><a href="/trends?tag={{ w.tag }}&days={{ days }}">{{ w.tag }}</a></td>
+        <td class="num">{{ w.observed }}</td><td class="num">{{ w.expected }}</td>
+        <td class="num {{ 'up' if w.lift < 0.2 }}">{{ w.lift }}</td>
+        <td class="num">{{ w.other_total }}</td>
+        <td>{{ w.first_together or '从未' }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="meta">没有达到统计门槛的交叉点（需要随机预期 ≥ 3 篇）。</p>{% endif %}
+</div>
+
+<div class="box" style="margin-top:12px">
+  <h3>2. 作者自己说还没解决的问题</h3>
+  <p class="meta" style="margin-top:-4px">从近期论文摘要里抽取的句子，是最直接的证据，不是推测。</p>
+  {% if outlook.open_problems %}
+    {% for g in outlook.open_problems %}
+    <div class="quote">{{ g.text }}
+      <cite><a href="https://arxiv.org/abs/{{ g.arxiv_id }}" target="_blank"
+               rel="noopener">{{ g.title[:80] }}</a> · {{ g.published }}</cite></div>
+    {% endfor %}
+  {% else %}<p class="meta">没抽到相关句子。</p>{% endif %}
+</div>
+
+<div class="box" style="margin-top:12px">
+  <h3>3. 文字总结</h3>
+  {% if llm_ready %}
+  <div class="hrow">
+    <button id="n-trend" data-kind="trend">生成趋势总结</button>
+    <button id="n-outlook" data-kind="outlook">生成方向预测</button>
+  </div>
+  <div id="narr"></div>
+  {% else %}
+  <p class="meta">这一项是可选的。设置自己的 key 后即可用模型把上面的数字写成文字：<br>
+    <code>export ANTHROPIC_API_KEY=...</code> 然后重启 <code>./arxiv-tracker ui</code>。<br>
+    不设置也不影响上面所有统计——那些都是本地算出来的。</p>
+  {% endif %}
+</div>
+
+<h2>窗口内论文<span class="meta"> — {{ trend.window_n }} 篇</span></h2>
+{% for p in trend.papers %}
+<article class="card">
+  <div class="sub"><a href="https://arxiv.org/abs/{{ p.arxiv_id }}" target="_blank"
+       rel="noopener"><b>{{ p.title }}</b></a></div>
+  <div class="sub" style="margin-top:4px">
+    <span class="pill">{{ p.arxiv_id }}</span><span>arXiv {{ p.published }}</span>
+    <span class="tags">{% for t in p.tags %}<span class="tag f-{{ t|facet }}">{{ t }}</span>{% endfor %}</span>
+  </div>
+  {% if p.note %}<div style="margin-top:6px;font-size:13px;color:var(--fg2)">{{ p.note }}</div>{% endif %}
+</article>
+{% endfor %}
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.getElementById('window').onchange = e=>{
+  const u = new URL(location.href);
+  u.searchParams.set('days', e.target.value);
+  location.href = u.toString();
+};
+
+document.querySelectorAll('#n-trend, #n-outlook').forEach(b=>{
+  b.onclick = async ()=>{
+    const box = document.getElementById('narr');
+    b.disabled = true;
+    const old = b.textContent;
+    b.textContent = '生成中…';
+    try{
+      const j = await postJSON('/api/narrate', {
+        tag: {{ (tag or '')|tojson }}, kind: b.dataset.kind, days: {{ days }}
+      });
+      const d = document.createElement('div');
+      d.className = 'narrate';
+      d.textContent = j.text;
+      box.prepend(d);
+    }catch(err){ toast('生成失败：' + err.message, 4000); }
+    b.disabled = false; b.textContent = old;
+  };
+});
+</script>
+{% endblock %}

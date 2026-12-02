@@ -1,0 +1,70 @@
+# ---------------------------------------------------------------- your data
+# Both of these are personal content rather than code, and both are rebuildable
+# or replaceable, so neither belongs in the repo even though it is private:
+# flipping the repo public later should not retroactively publish your notes.
+#
+#   Paper_Reading.txt  the exported group chat - real names in every header
+#   papers.jsonl       the library itself, carrying your Chinese notes
+#
+# papers.jsonl is also the file you carry between machines by hand. Letting git
+# manage it would put a second, competing sync mechanism on top of the
+# three-way merge, and a `git checkout` could silently roll your library back.
+Paper_Reading.txt
+papers.jsonl
+
+# An example of the txt format is tracked, so a fresh clone still shows what
+# the parser expects. Keep this exception below the ignore above.
+!Paper_Reading.example.txt
+
+# ------------------------------------------------------------------- data/
+# Everything here is either generated, machine-local, or your library. The
+# directory itself is kept (via data/.gitkeep) because the code writes into it.
+data/*
+!data/.gitkeep
+
+# For the record, what each ignored file is and how it comes back:
+#   library.jsonl    this machine's authority -> rebuilt by `sync` from papers.jsonl
+#   synced.jsonl     merge base               -> rewritten by the next `sync`
+#   meta_cache.json  arXiv metadata, 15 MB    -> refetched by `enrich` (slow, not lost)
+#   candidates.json  this week's queue        -> rebuilt by `run`
+#   history.json     parsed txt               -> rebuilt by `sync`
+#   last-merge.json  last merge report        -> rewritten by the next `sync`
+#   device.json      this machine's short id  -> regenerated on demand; must NOT
+#                    be shared, or two machines would claim the same id and
+#                    merge tie-breaking would stop being deterministic
+#   library.json     legacy pre-JSONL library -> migration input only
+#   labels.json      legacy decisions         -> migration input only
+#   cron.log         whatever the weekly job printed
+
+# ------------------------------------------------------------------- python
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# --------------------------------------------------------------------- os
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+Thumbs.db
+desktop.ini
+
+# ------------------------------------------------------------------ editors
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# ------------------------------------------------------------------- scratch
+# jsonl.write() lands its temp file next to the target before the atomic
+# replace, so an interrupted write can leave one behind.
+*.tmp
+*.bak

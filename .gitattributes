@@ -1,0 +1,26 @@
+# Line endings are not cosmetic in this project.
+#
+# jsonl.py writes every store file with newline="\n" on purpose: the two
+# machines compare their files byte for byte, and a CRLF creeping in would make
+# every record look changed. Git's autocrlf on Windows would do exactly that to
+# the source files, so normalisation is pinned here rather than left to whatever
+# each clone happens to be configured with.
+* text=auto eol=lf
+
+# Windows batch files are the one exception: cmd.exe needs CRLF. A .cmd with
+# LF-only endings can fail in confusing ways (a trailing `exit /b` silently not
+# running, labels not resolving).
+*.cmd text eol=crlf
+
+# Shell scripts and the launcher must stay LF even when cloned on Windows,
+# since they also run under Git Bash and WSL.
+*.sh text eol=lf
+arxiv-tracker text eol=lf
+
+# Treated as data, not text: no eol translation, and no attempt to diff them.
+*.jsonl -text -diff
+*.png binary
+*.jpg binary
+
+# Keep GitHub's language stats about the tool itself rather than the sample data.
+Paper_Reading.example.txt linguist-documentation

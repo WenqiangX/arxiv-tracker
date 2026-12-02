@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}arXiv Tracker{% endblock %}</title>
+<script>
+// Inline and before the stylesheet on purpose. Set from an onload handler
+// instead, and every page load paints the dark default first and then snaps to
+// light - the flash is worst on the library page, which is the biggest one.
+// localStorage, not a cookie: the preference is per-browser display state, and
+// the server has no business knowing it.
+(function(){
+  try{
+    var saved = localStorage.getItem('theme');
+    // No stored choice means "whatever this machine is set to" - which is the
+    // right default on a tool that runs on two machines with different settings.
+    if(saved !== 'light' && saved !== 'dark'){
+      saved = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches
+        ? 'light' : 'dark';
+    }
+    document.documentElement.dataset.theme = saved;
+  }catch(e){ document.documentElement.dataset.theme = 'dark'; }
+})();
+</script>
+<link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+{% block head %}{% endblock %}
+</head>
+<body>
+<header>
+  <div class="hrow">
+    <h1>arXiv Tracker</h1>
+    <nav class="nav">
+      <a href="/" class="{{ 'on' if page == 'review' }}">本周筛选</a>
+      <a href="/library" class="{{ 'on' if page == 'library' }}">论文库</a>
+      <a href="/trends" class="{{ 'on' if page == 'trends' }}">趋势与展望</a>
+    </nav>
+    <span class="spacer"></span>
+    {% block headright %}{% endblock %}
+    <button id="theme" title="切换浅色 / 深色"></button>
+  </div>
+  {% block headbottom %}{% endblock %}
+</header>
+<main>{% block body %}{% endblock %}</main>
+<div class="toast" id="toast"></div>
+<script>
+const toastEl = document.getElementById('toast');
+let toastTimer;
+function toast(msg, ms = 1800){
+  toastEl.textContent = msg; toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(()=>toastEl.classList.remove('show'), ms);
+}
+async function postJSON(url, body){
+  const r = await fetch(url, {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify(body || {})
+  });
+  const j = await r.json().catch(()=>({error:'bad response'}));
+  if(!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
+  return j;
+}
+
+// ---- theme toggle ----
+// The glyph shows what you would switch TO, which is what a one-button toggle
+// has to do: there is no room to show both the state and the action.
+const themeBtn = document.getElementById('theme');
+function paintTheme(){
+  const light = document.documentElement.dataset.theme === 'light';
+  themeBtn.textContent = light ? '☽' : '☀';
+  themeBtn.setAttribute('aria-label', light ? '切换到深色' : '切换到浅色');
+}
+themeBtn.onclick = ()=>{
+  const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+  document.documentElement.dataset.theme = next;
+  // Explicit from here on: once you have chosen, the OS setting changing
+  // should not silently override you.
+  try{ localStorage.setItem('theme', next); }catch(e){}
+  paintTheme();
+};
+paintTheme();
+</script>
+{% block scripts %}{% endblock %}
+</body>
+</html>
