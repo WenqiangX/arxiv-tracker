@@ -61,6 +61,7 @@
     <div class="tags" style="margin-top:8px">
       {% for t in r.tags %}<span class="tag f-{{ t|facet }}" data-tag="{{ t }}">{{ t }}</span>{% endfor %}
       {% for t in r.tags_secondary %}<span class="tag f-{{ t|facet }} sec" data-tag="{{ t }}">{{ t }}</span>{% endfor %}
+      <button class="rels" title="看论文库里跟它相关的文章（同系列 / 同作者 / 同方向）">⇢ 相关</button>
       <button class="edit" title="改这篇的主 tag（会标记为手改，同步时不会被覆盖）">✎</button>
       <button class="drop" title="从论文库删除（会生成墓碑，同步到另一台机器）">🗑</button>
     </div>
@@ -70,6 +71,23 @@
 {% if not rows %}
 <div class="empty">论文库是空的。先跑一次：<br><br><code>./arxiv-tracker sync</code></div>
 {% endif %}
+
+<aside id="panel" hidden aria-label="相关论文">
+  <div class="ph">
+    <div style="flex:1;min-width:0">
+      <h3 id="ptitle"></h3>
+      <span class="meta" id="pmeta"></span>
+    </div>
+    <button id="pclose" title="关闭（Esc）" aria-label="关闭">✕</button>
+  </div>
+  <div class="psort">
+    <span class="meta">排序</span>
+    <button class="tab on" data-psort="score">相关度</button>
+    <button class="tab" data-psort="near">时间接近</button>
+    <button class="tab" data-psort="new">最新</button>
+  </div>
+  <div class="pbody" id="pbody"></div>
+</aside>
 {% endblock %}
 
 {% block scripts %}
@@ -157,6 +175,10 @@ list.addEventListener('click', async e=>{
     await postJSON('/api/drop', {arxiv_id: id});
     card.remove();
     cards = [...list.querySelectorAll('.paper')];
+    // The panel would otherwise keep showing results for a paper that no
+    // longer exists, and every other panel is now stale too - the deleted
+    // paper may appear in any of them.
+    if(pcur === id) closePanel();
     toast('已删除 ' + id + '，同步后在另一台机器上也会消失');
     render();
   }catch(err){ toast('删除失败：' + err.message); }
@@ -183,6 +205,166 @@ document.getElementById('sort').onchange = e=>{
   });
   sorted.forEach(c=>list.appendChild(c));
 };
+
+// ---------------------------------------------------------- related panel
+// Reading one line of work means hopping between the list and the panel, so
+// this is a drawer that stays open and re-targets, not a modal you dismiss.
+const panel = document.getElementById('panel');
+const pbody = document.getElementById('pbody');
+const ptitle = document.getElementById('ptitle');
+const pmeta = document.getElementById('pmeta');
+let pcur = null;          // arxiv_id the panel is showing
+let pitems = [];          // last response, re-sorted client-side
+let psort = 'score';
+let pdate = '';           // the open paper's date, for the "时间接近" sort
+let pseq = 0;             // guards against a slow response overwriting a newer one
+
+function openPanel(){
+  panel.hidden = false;
+  // The transition needs the element laid out first, or it jumps in.
+  requestAnimationFrame(()=>{
+    panel.classList.add('open');
+    document.body.classList.add('panel-open');
+  });
+}
+
+function closePanel(){
+  panel.classList.remove('open');
+  document.body.classList.remove('panel-open');
+  pcur = null;
+  cards.forEach(c=>c.classList.remove('active'));
+  // Wait out the slide-out before taking it off the tab order.
+  setTimeout(()=>{ if(!panel.classList.contains('open')) panel.hidden = true; }, 200);
+}
+
+const days = (a, b)=>{
+  const x = Date.parse(a), y = Date.parse(b);
+  return (isNaN(x) || isNaN(y)) ? Infinity : Math.abs(x - y) / 86400000;
+};
+
+function sortItems(){
+  const by = {
+    // Keep the server's order: it already breaks score ties by recency.
+    score: null,
+    near: (a, b)=> days(a.published, pdate) - days(b.published, pdate),
+    new:  (a, b)=> (b.published || '').localeCompare(a.published || ''),
+  }[psort];
+  return by ? [...pitems].sort(by) : pitems;
+}
+
+function renderPanel(){
+  if(!pitems.length){
+    pbody.innerHTML = '<div class="empty" style="padding:34px 20px">' +
+      '论文库里没有和它明显相关的文章。<br><span class="meta">' +
+      '同系列、同作者、同方向都没命中。</span></div>';
+    return;
+  }
+  const frag = document.createDocumentFragment();
+  for(const r of sortItems()){
+    const a = document.createElement('a');
+    a.className = 'rel' + (r.same_series ? ' series' : '');
+    a.href = r.url;
+    a.target = '_blank';
+    a.rel = 'noopener';
+    a.dataset.id = r.arxiv_id;
+
+    const sc = document.createElement('span');
+    sc.className = 'sc';
+    sc.textContent = r.score;
+    sc.title = '相关度（文本 ' + r.text_sim + '）';
+
+    const b = document.createElement('b');
+    b.textContent = r.title || r.arxiv_id;
+    b.prepend(sc);
+
+    const who = document.createElement('div');
+    who.className = 'who';
+    const names = r.authors || [];
+    // Three names is enough to recognise a group; the full list is on hover.
+    const shown = names.slice(0, 3).join(', ') + (names.length > 3 ? ' 等 ' + names.length + ' 人' : '');
+    who.textContent = (r.published || '—') + (shown ? ' · ' + shown : '');
+    if(names.length > 3) who.title = names.join(', ');
+
+    const why = document.createElement('div');
+    why.className = 'why';
+    for(const w of r.why || []){
+      const i = document.createElement('i');
+      if(w === '同一系列') i.className = 'ser';
+      i.textContent = w;
+      why.appendChild(i);
+    }
+    a.append(b, who, why);
+    frag.appendChild(a);
+  }
+  pbody.replaceChildren(frag);
+  pbody.scrollTop = 0;
+}
+
+async function showRelated(card){
+  const id = card.dataset.id;
+  if(pcur === id){ closePanel(); return; }   // same button again closes it
+  pcur = id;
+  pdate = card.dataset.pub || '';
+  cards.forEach(c=>c.classList.toggle('active', c === card));
+  const title = (card.querySelector('b') || {}).textContent || id;
+  ptitle.textContent = title;
+  pmeta.textContent = '查找中…';
+  pbody.innerHTML = '<div class="empty" style="padding:34px 20px">查找中…</div>';
+  openPanel();
+
+  const seq = ++pseq;
+  try{
+    const r = await fetch('/api/related/' + encodeURIComponent(id) + '?limit=40');
+    const j = await r.json().catch(()=>({error:'bad response'}));
+    if(seq !== pseq) return;                 // a newer click already won
+    if(!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status));
+    pitems = j.items || [];
+    pmeta.textContent = pitems.length
+      ? pitems.length + ' 篇相关' + (j.series ? ' · 系列 ' + j.series : '')
+      : '没有明显相关的文章';
+    renderPanel();
+  }catch(err){
+    if(seq !== pseq) return;
+    pmeta.textContent = '出错了';
+    pbody.innerHTML = '<div class="empty" style="padding:34px 20px">查找失败：' +
+      err.message + '</div>';
+  }
+}
+
+list.addEventListener('click', e=>{
+  const btn = e.target.closest('button.rels');
+  if(btn) showRelated(btn.closest('.paper'));
+});
+
+document.getElementById('pclose').onclick = closePanel;
+
+document.querySelectorAll('.psort .tab[data-psort]').forEach(b=>{
+  b.onclick = ()=>{
+    document.querySelectorAll('.psort .tab').forEach(x=>x.classList.remove('on'));
+    b.classList.add('on');
+    psort = b.dataset.psort;
+    renderPanel();
+  };
+});
+
+// Clicking a result re-targets the panel to that paper, so you can walk a
+// series without going back to the list. The card may be filtered out of view,
+// in which case there is nothing to highlight but the lookup still works.
+pbody.addEventListener('click', e=>{
+  const a = e.target.closest('a.rel');
+  if(!a || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+  const card = cards.find(c=>c.dataset.id === a.dataset.id);
+  if(!card) return;        // not in the library view: let the arXiv link open
+  e.preventDefault();
+  showRelated(card);
+  if(!card.classList.contains('hidden')){
+    card.scrollIntoView({behavior:'smooth', block:'center'});
+  }
+});
+
+document.addEventListener('keydown', e=>{
+  if(e.key === 'Escape' && pcur) closePanel();
+});
 
 document.getElementById('retag').onclick = async e=>{
   e.target.disabled = true; e.target.textContent = '打标中…';

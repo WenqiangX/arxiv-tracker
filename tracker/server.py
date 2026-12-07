@@ -11,7 +11,8 @@ import datetime as dt
 
 from flask import Flask, jsonify, render_template, request
 
-from . import config, history, jsonl, library, llm, record, store, trends, vocab
+from . import (config, history, jsonl, library, llm, record, related, store,
+               trends, vocab)
 from .util import log
 
 app = Flask(__name__)
@@ -188,6 +189,35 @@ def library_page():
     )
 
 
+@app.get("/api/related/<path:arxiv_id>")
+def api_related(arxiv_id):
+    """Papers in the library related to this one, for the side panel.
+
+    GET on purpose: it is a read, so the browser and the back button can cache
+    it. Computed on demand - the whole library indexes in 0.3s and a query
+    takes ~3ms, which is well under the cost of storing a neighbour graph that
+    would then have to be merged across machines.
+    """
+    arxiv_id = (arxiv_id or "").strip()
+    if not arxiv_id:
+        return jsonify(error="arxiv_id required"), 400
+    limit = request.args.get("limit", type=int) or related.DEFAULT_LIMIT
+    limit = max(1, min(limit, 100))
+    idx = related.get_index()
+    if arxiv_id not in idx.pos:
+        return jsonify(error="unknown paper"), 404
+    rows = idx.related(arxiv_id, limit=limit)
+    me = idx.papers[idx.pos[arxiv_id]]
+    return jsonify(
+        ok=True,
+        arxiv_id=arxiv_id,
+        title=me.get("title", ""),
+        series=idx.series_of.get(idx.pos[arxiv_id]),
+        total=len(rows),
+        items=rows,
+    )
+
+
 # ----------------------------------------------------------- trends page
 
 @app.route("/trends")
@@ -236,6 +266,7 @@ def api_retag():
     """Re-apply the vocabulary. Hand-edited tags are preserved."""
     d = request.get_json(silent=True) or {}
     res = library.sync(retag_all=bool(d.get("retag", True)))
+    related.invalidate()
     return jsonify(ok=True, **{k: (len(v) if isinstance(v, list) else v)
                                for k, v in res.items()})
 
@@ -258,6 +289,10 @@ def api_paper_tags():
     # a retag on the other machine could overwrite it.
     record.touch(recs[aid])
     library.save_records(recs)
+    # Tags are one of the four relatedness signals, so the index is now stale.
+    # It also keys on the library file's mtime, but invalidating here does not
+    # depend on the filesystem's timestamp resolution.
+    related.invalidate()
     return jsonify(ok=True, tags=tags)
 
 
@@ -271,6 +306,7 @@ def api_drop():
     res = library.drop(aid, reason=(d.get("reason") or "").strip())
     if res is None:
         return jsonify(error="unknown paper"), 404
+    related.invalidate()
     return jsonify(ok=True, **res)
 
 

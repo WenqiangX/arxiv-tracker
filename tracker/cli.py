@@ -4,7 +4,7 @@ import json
 import sys
 
 from . import (config, diff, history, jsonl, library, merge, migrate, pipeline,
-               record, store, tagger, trends, vocab)
+               record, related, store, tagger, trends, vocab)
 from .util import log, setup_console
 
 
@@ -332,6 +332,39 @@ def cmd_tags(a):
         print(f"\nnot used yet: {', '.join(unused)}")
 
 
+def cmd_related(a):
+    """The same four signals the library page's side panel uses."""
+    idx = related.get_index()
+    if a.arxiv_id not in idx.pos:
+        print(f"{a.arxiv_id} is not in the library")
+        return 1
+    me = idx.papers[idx.pos[a.arxiv_id]]
+    rows = idx.related(a.arxiv_id, limit=a.limit)
+
+    if a.json:
+        print(json.dumps({"arxiv_id": a.arxiv_id, "title": me.get("title", ""),
+                          "series": idx.series_of.get(idx.pos[a.arxiv_id]),
+                          "items": rows}, ensure_ascii=False, indent=1))
+        return 0
+
+    key = idx.series_of.get(idx.pos[a.arxiv_id])
+    print(f"{me.get('title', '')}")
+    print(f"  {a.arxiv_id} · arXiv {me.get('published') or '—'}"
+          + (f" · series {key}" if key else ""))
+    if not rows:
+        print("\nnothing in the library is clearly related to it.")
+        return 0
+
+    print(f"\n{len(rows)} related paper(s), most related first:\n")
+    for r in rows:
+        mark = "*" if r["same_series"] else " "
+        print(f" {mark}{r['score']:>5.1f}  {r['published'] or '—'}  {r['title'][:68]}")
+        print(f"         {'、'.join(r['why'])}")
+    print("\n  * = same series. The score blends text similarity, shared authors,")
+    print("      shared tags and the series match; it is relative to this library.")
+    return 0
+
+
 def _bar(v, hi, w=24):
     return "#" * max(0, round(w * v / hi)) if hi else ""
 
@@ -480,6 +513,13 @@ def main(argv=None):
     tg.add_argument("--explain", metavar="ARXIV_ID",
                     help="show the scoring behind one paper's tags")
     tg.set_defaults(fn=cmd_tags)
+
+    rel = sub.add_parser("related",
+                         help="papers in the library related to one you name")
+    rel.add_argument("arxiv_id")
+    rel.add_argument("--limit", type=int, default=25, help="how many to list")
+    rel.add_argument("--json", action="store_true", help="full records as JSON")
+    rel.set_defaults(fn=cmd_related)
 
     tr = sub.add_parser("trends", help="per-tag trend analysis and forward-looking signals")
     tr.add_argument("--tag", help="drill into one tag; omit for the ranked overview")

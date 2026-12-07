@@ -147,3 +147,58 @@ td.num{text-align:right;font-variant-numeric:tabular-nums}
 .narrate{white-space:pre-wrap;font-size:13px;color:var(--fg2);background:var(--panel2);
   border:1px solid var(--line);border-radius:8px;padding:12px;margin-top:10px}
 .caveat{color:var(--dim2);font-size:11px;margin-top:8px;font-style:italic}
+
+/* ---- related panel ---- */
+/* A drawer rather than an overlay: reading a series means going back and forth
+   between the list and the panel, and a modal would make every hop a dismiss. */
+#panel{position:fixed;top:0;right:0;bottom:0;width:430px;max-width:94vw;z-index:30;
+  background:var(--panel);border-left:1px solid var(--line);display:flex;
+  flex-direction:column;transform:translateX(100%);transition:transform .18s ease;
+  box-shadow:-10px 0 28px rgba(0,0,0,.28)}
+#panel.open{transform:none}
+/* Hidden from the tab order and from screen readers while closed - it is off
+   to the side, not gone, so without this it stays keyboard-reachable. */
+#panel[hidden]{display:none}
+.ph{display:flex;align-items:flex-start;gap:10px;padding:13px 15px;
+  border-bottom:1px solid var(--line);background:var(--panel2)}
+.ph h3{margin:0;font-size:13px;font-weight:600;line-height:1.45}
+.ph .meta{display:block;margin-top:3px}
+#pclose{flex:none;width:28px;padding:4px 0;text-align:center;line-height:1;font-size:15px;
+  background:transparent;border-color:transparent;color:var(--dim)}
+#pclose:hover{color:var(--fg);border-color:var(--line)}
+.pbody{overflow-y:auto;padding:4px 0 24px;flex:1;overscroll-behavior:contain}
+.psort{display:flex;gap:6px;padding:9px 15px;border-bottom:1px solid var(--line);
+  align-items:center;flex-wrap:wrap}
+.rel{display:block;padding:11px 15px;border-bottom:1px solid var(--line);cursor:pointer;
+  border-left:3px solid transparent}
+.rel:hover{background:var(--panel2);text-decoration:none}
+.rel.series{border-left-color:var(--ok)}
+.rel b{display:block;font-size:13px;font-weight:600;color:var(--fg);line-height:1.45}
+.rel .who{font-size:11px;color:var(--dim);margin-top:4px;line-height:1.5}
+.rel .why{font-size:11px;color:var(--dim2);margin-top:5px;display:flex;gap:5px;flex-wrap:wrap}
+.rel .why i{font-style:normal;background:var(--panel2);border:1px solid var(--line);
+  border-radius:4px;padding:0 5px}
+.rel .why i.ser{color:var(--ok);border-color:var(--ok)}
+/* Tabular numerals so the scores form a column the eye can scan. --dim, not
+   --dim2: the dimmest tier is tuned against --bg and lands just under 4.5:1 on
+   the panel's brighter --bg, and the score is information, not decoration. */
+.rel .sc{float:right;font-size:11px;color:var(--dim);font-variant-numeric:tabular-nums;
+  margin-left:8px}
+.paper.active{border-left-color:var(--accent);background:var(--panel2)}
+.paper .rels{padding:0 6px;font-size:11px;line-height:18px;color:var(--dim2);
+  background:transparent;border-color:transparent}
+.card:hover .rels{border-color:var(--line);color:var(--fg)}
+.paper.active .rels{border-color:var(--accent);color:var(--accent)}
+/* Shift the page out from under the drawer rather than letting it overlay.
+   The header has to move with main: it is full-width and sticky, so without
+   this the drawer sits on top of the theme toggle - and #pclose lands exactly
+   on it, which turns a click aimed at one into the other. */
+@media (min-width:621px){
+  body.panel-open header,
+  body.panel-open main{margin-right:430px;transition:margin-right .18s ease}
+}
+/* Full-screen drawer on a phone: there is no room to shift anything, so it
+   takes over, and Esc or ✕ brings the page back. */
+@media (max-width:620px){
+  #panel{width:100%}
+}

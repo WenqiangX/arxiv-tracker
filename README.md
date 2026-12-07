@@ -2,7 +2,7 @@
 
 根据 `Paper_Reading.txt` 里的历史阅读记录，每周从 arXiv **cs.CV** 和 **cs.RO** 的 recent 列表里筛出你可能感兴趣的论文，并提供一个本地网页来确认。确认通过的论文会自动进入历史偏好集，下一周的排序就会更准。
 
-三个页面：**本周筛选**（确认新论文）、**论文库**（tag 云 + 按 tag/时间浏览收藏）、**趋势与展望**（每个 tag 的发展趋势和潜力方向）。深色浅色都有，右上角切换。
+三个页面：**本周筛选**（确认新论文）、**论文库**（tag 云 + 按 tag/时间浏览收藏 + 相关论文侧栏）、**趋势与展望**（每个 tag 的发展趋势和潜力方向）。深色浅色都有，右上角切换。
 
 macOS / Linux 和 Windows 都能跑，命令完全一样。论文库放在一个可以直接拷来拷去的文件里（`papers.jsonl`），两台机器各自改过之后能自动合并 —— 见[两台机器之间同步](#两台机器之间同步)。
 
@@ -202,6 +202,43 @@ tag 来自 [tracker/vocab.py](tracker/vocab.py) 的**受控词表**（约 76 个
 
 想调整词表本身就改 `vocab.py`，然后 `./arxiv-tracker sync --retag`（手改过的依然保留）。
 
+## 按系列读：相关论文侧栏
+
+论文库里每张卡片上有个 **⇢ 相关** 按钮，点开右侧抽屉，列出库里跟它相关的文章（标题、作者、arXiv 时间），按相关度排序。点抽屉里的任何一条，抽屉会切换到那一篇 —— 所以可以顺着一条线一直往下读，不用回到列表。`Esc` 或 ✕ 关闭。
+
+抽屉顶上能换排序：**相关度** / **时间接近**（离当前这篇最近的在前，适合看「同一时期大家在做什么」）/ **最新**。
+
+**「相关」由四个信号加权合成**，每条结果都会写明是靠哪个信号找到的：
+
+| 信号 | 权重 | 捕捉什么 |
+|------|------|----------|
+| 文本相似 | 0.42 | TF-IDF 余弦，和排序用的是同一个向量化器 |
+| 共同作者 | 0.22 | 按作者的稀有程度加权 —— 两篇都挂着「Yi Yang」几乎说明不了什么，共享一个只在三篇里出现的名字说明很多 |
+| 共同 tag | 0.16 | idf 加权的 Jaccard。`algorithm`（84% 的论文都有）几乎不计分，`tactile-sensing` 计很多 |
+| 同一系列 | 0.20 | 标题里是同一个项目名 |
+
+**为什么单独做「系列」这一项**：GigaBrain-WBC-0.5 和 GigaBrain-0 在文本相似度上排第 **637** 名 —— 同一个项目，但一篇讲 VLA、一篇讲人形全身控制，用词几乎不重叠，而且没有共同作者。只有系列信号能把它捞回来（现在排第 5）。
+
+系列的判定不看版本号，而是看**同一个前缀下的名字是否不同**：`GigaBrain-0` / `GigaBrain-0.5M*` / `GigaBrain-WBC-0.5` 是一个系列；两篇都叫 `SPARK:` 的（一篇讲人形重定向、一篇讲后训练）只是撞缩写，不算。这条规则在现在的库上把 13 个真系列全留下、6 个撞缩写的全排除。`Human3R` / `Human4K` 这种维度后缀算名字的一部分，不会被当成版本号剥掉。
+
+分数是**相对的**：40 分的意思是「在这个库里算得上同一条线」，不是概率。低于 12 分不显示 —— 那个量级和「两篇 cs.CV 论文碰巧都提了 manipulation」区分不开。
+
+命令行里也能看：
+
+```bash
+./arxiv-tracker related 2510.19430            # 和网页侧栏同一套信号
+./arxiv-tracker related 2510.19430 --limit 40
+./arxiv-tracker related 2510.19430 --json     # 给脚本用
+```
+
+没有预存的邻接表：全库 1549 篇向量化只要 0.3 秒，单次查询约 3 毫秒，所以是每次现算的。存下来反而要多一套跨机器合并的东西，而它完全可以由论文本身推出来。改过 tag、删过论文或 sync 之后，索引会自动重建。
+
+规则有测试：
+
+```bash
+.venv/bin/python tests/test_related.py   # 四个信号 + 系列判定 + 边界情况
+```
+
 ### txt 和论文库的关系
 
 `Paper_Reading.txt` 是**输入渠道**，不是收录范围的权威。
@@ -225,6 +262,7 @@ tag 来自 [tracker/vocab.py](tracker/vocab.py) 的**受控词表**（约 76 个
 .venv/bin/python tests/test_sync.py      # txt 吸收、打 tag、删除语义
 .venv/bin/python tests/test_merge.py     # 跨机器合并：规则 + 收敛性 + 幂等性
 .venv/bin/python tests/test_diff.py      # incoming：差异分类 + 预测和 sync 实际结果一致
+.venv/bin/python tests/test_related.py   # 相关论文：四个信号 + 系列判定
 ```
 
 Windows 上用 `.venv\Scripts\python tests\test_sync.py`。
@@ -274,6 +312,9 @@ export ARXIV_TRACKER_MODEL=claude-sonnet-5-5   # 可选
 
 ./arxiv-tracker tags [--min 5]    # 看 tag 使用情况
 ./arxiv-tracker tags --explain 2510.07773   # 看某篇为什么得到这些 tag
+./arxiv-tracker related <arxiv_id>          # 库里跟它相关的文章（和侧栏同一套信号）
+  --limit 25        列几条
+  --json            输出完整记录
 ./arxiv-tracker trends [--tag X] [--days 90] [--narrate]
 ./arxiv-tracker ui [--port 5173] [--open]   # 三个页面都在这里
 ./arxiv-tracker stats             # 数据量 + 跨机器同步状态
@@ -288,6 +329,32 @@ export ARXIV_TRACKER_MODEL=claude-sonnet-5-5   # 可选
 ./arxiv-tracker snapshot          # 只刷新 papers.jsonl，不合并
 ./arxiv-tracker drop <arxiv_id>   # 删除一篇，并记录可同步的墓碑
   --reason "..."    可选，和墓碑一起留着
+```
+
+## 端口被占用
+
+`ui` 默认监听 `127.0.0.1:5173`。如果启动时报 `Address already in use`，通常是上一次的 `ui` 没退干净（关掉终端窗口不一定会杀掉进程）。
+
+先看是谁占着：
+
+```bash
+lsof -i :5173                      # macOS / Linux
+netstat -ano | findstr :5173       # Windows，最后一列是 PID
+```
+
+确认 COMMAND 那列是本项目的 python 之后再杀：
+
+```bash
+kill $(lsof -t -i :5173)           # macOS / Linux
+taskkill /PID <上面查到的PID> /F   # Windows
+```
+
+`kill` 默认发 SIGTERM，Flask 会正常退出；论文库是原子写入的，不会写坏。只有在进程卡住不响应时才需要 `kill -9`。
+
+不想杀进程的话，换个端口也行：
+
+```bash
+./arxiv-tracker ui --port 5174 --open
 ```
 
 ## 深色 / 浅色
@@ -310,6 +377,8 @@ export ARXIV_TRACKER_MODEL=claude-sonnet-5-5   # 可选
 | `u` | 撤销标注 |
 | `o` | 在新标签页打开 arXiv |
 | `e` | 展开/收起摘要 |
+
+论文库页面上，`Esc` 关闭相关论文侧栏。
 
 ## 数据文件
 
@@ -400,3 +469,5 @@ python3 -m venv .venv && .venv/bin/pip install scikit-learn flask
 ## 想进一步提升效果
 
 现在用的是 TF-IDF，词面匹配。换成多语言句向量（比如 `BAAI/bge-m3` 或 `paraphrase-multilingual-MiniLM-L12-v2`）能多抓一些换了说法的论文，代价是要装 `torch`（约 1-2 GB）。接口上只要在 [ranker.py](tracker/ranker.py) 里把 `_vectorizer()` 换成 embedding 编码器，`Ranker` 其余逻辑不用动。
+
+注意 `_vectorizer()` 现在有两个用户：排序和[相关论文侧栏](#按系列读相关论文侧栏)。换了之后两边都会变 —— 这是有意的（「相关」在两处应该是同一个意思），但 [related.py](tracker/related.py) 里的 `TEXT_FULL = 0.25` 是按 TF-IDF 余弦的分布定的（这个库里 top-1 相似度中位数 0.148、p90 0.211），句向量的余弦普遍高得多，要跟着重新标定。
