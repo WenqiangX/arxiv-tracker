@@ -31,6 +31,12 @@
   color:var(--fg);border-radius:6px;padding:6px 9px;font:inherit}
 .b-ok[data-on="1"]{background:var(--ok);border-color:var(--ok);color:var(--on-ok);font-weight:600}
 .b-no[data-on="1"]{background:var(--no);border-color:var(--no);color:var(--on-no);font-weight:600}
+.tomb{margin-top:8px;font-size:12px;color:var(--dim);border-top:1px dashed var(--line);
+  padding-top:7px}
+/* A tombstone cannot be undone from here, so the control that would claim to
+   do it is disabled rather than left looking available. */
+.card[data-dropped="1"] .b-ok,.card[data-dropped="1"] .b-no,
+.card[data-dropped="1"] .acts input{opacity:.45;pointer-events:none}
 </style>
 {% endblock %}
 
@@ -63,7 +69,8 @@
   </div>
 {% endif %}
 {% for it in items %}
-  <article class="card" data-id="{{ it.arxiv_id }}" data-label="{{ it.label or '' }}">
+  <article class="card" data-id="{{ it.arxiv_id }}" data-label="{{ it.label or '' }}"
+           data-dropped="{{ 1 if it.dropped else 0 }}">
     <div class="top">
       <div class="score"><b>#{{ it.rank }}</b><span>TOP {{ it.top_pct }}%</span></div>
       <div style="flex:1;min-width:0">
@@ -106,6 +113,11 @@
       <button class="b-no" data-on="{{ 1 if it.label=='reject' else 0 }}">✗ 不感兴趣</button>
       <input placeholder="备注（可选，会写进历史偏好集）" value="{{ it.note or '' }}">
     </div>
+    {% if it.dropped %}
+    <div class="tomb">已从论文库删除（墓碑），按「已拒绝」处理，不会再入队
+      {%- if it.drop_reason %} · 原因：{{ it.drop_reason[:60] }}{% endif %}
+    </div>
+    {% endif %}
   </article>
 {% endfor %}
 {% endblock %}

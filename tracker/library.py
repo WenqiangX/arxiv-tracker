@@ -253,6 +253,14 @@ def sync(retag_all=False, max_fetch=None, dry_run=False):
                      if before.get(a) != v)
     report["changed_total"] = len(changed)
 
+    # Tombstones are reported explicitly because they are the one status whose
+    # effect is entirely indirect: nothing renders them, but they count as
+    # rejects everywhere a decision is read (the review queue, the re-rank, the
+    # ranker's explicit negatives). Without a line in the report you cannot tell
+    # from a sync whether a deletion took effect.
+    report["tombstones"] = sum(1 for r in merged.values()
+                               if r.get("status") == record.DROPPED)
+
     if dry_run:
         report["would_write"] = len(merged)
         return report

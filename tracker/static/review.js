@@ -33,6 +33,14 @@ function paintCursor(scroll = true){
 }
 
 async function label(card, value){
+  // A tombstone is not a queue decision: it was deleted from the library, the
+  // deletion travels to the other machine, and the server refuses to clear it.
+  // Guarded here rather than only in CSS, because the keyboard shortcuts below
+  // do not go through the (pointer-events:none) buttons.
+  if(card.dataset.dropped === '1'){
+    toast('这篇已从论文库删除（墓碑），按「已拒绝」处理。要恢复请在论文库页面操作。');
+    return;
+  }
   const note = card.querySelector('.acts input').value;
   try{
     await postJSON('/api/label', {arxiv_id: card.dataset.id, label: value, note});

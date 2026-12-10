@@ -35,8 +35,14 @@ def _queue():
     items = []
     for it in q.get("items", []):
         it = dict(it)
-        it["label"] = labels.get(it["arxiv_id"], {}).get("label")
-        it["note"] = labels.get(it["arxiv_id"], {}).get("note", "")
+        lab = labels.get(it["arxiv_id"], {})
+        it["label"] = lab.get("label")
+        it["note"] = lab.get("note", "")
+        # A deleted paper reads as "reject" like any other, but the card says
+        # which it was: a tombstone travels to the other machine and cannot be
+        # undone with `u`, so showing it as a plain reject would mislead.
+        it["dropped"] = bool(lab.get("dropped"))
+        it["drop_reason"] = lab.get("reason", "")
         items.append(it)
     # Unjudged first, each group by model rank.
     items.sort(key=lambda i: (i["label"] is not None, i.get("rank") or 10**6))

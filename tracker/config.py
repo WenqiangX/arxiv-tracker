@@ -47,6 +47,25 @@ def device_path():
 def merge_report_path():
     return DATA / "last-merge.json"
 
+
+# ---------- PDF downloads ----------
+# Deliberately outside data/: these are large binaries you may want on another
+# disk, and nothing in the tracker needs them to work.
+
+def pdf_dir():
+    """Where downloaded PDFs land. One file per paper, named <arxiv_id>.pdf."""
+    return ROOT / "pdfs"
+
+
+def pdf_index_path(directory=None):
+    """Bookkeeping for the downloads: etag, size, when.
+
+    Advisory only. Whether a paper has been downloaded is decided by the
+    presence of its .pdf file, never by this index, so deleting it or losing it
+    costs nothing and the two can never disagree about what is on disk.
+    """
+    return (directory or pdf_dir()) / ".index.json"
+
 # arXiv sections tracked weekly
 CATEGORIES = ["cs.CV", "cs.RO"]
 LISTING_URL = "https://arxiv.org/list/{cat}/recent?skip={skip}&show={show}"
@@ -54,6 +73,15 @@ LISTING_SHOW = 2000
 API_URL = "http://export.arxiv.org/api/query"
 API_BATCH = 100          # ids per API call
 API_SLEEP = 3.0          # arXiv asks for >=3s between API calls
+
+# PDFs come from arxiv.org, not export.arxiv.org: that host's robots.txt is
+# "Disallow: /" because it exists for the API. arxiv.org/robots.txt allows
+# /pdf and asks for Crawl-delay: 15, which is where PDF_SLEEP comes from - it
+# is five times the API interval, and the two are not interchangeable.
+PDF_URL = "https://arxiv.org/pdf/{arxiv_id}"
+PDF_SLEEP = 15.0         # arxiv.org/robots.txt: Crawl-delay: 15
+PDF_TIMEOUT = 180        # a long paper over a slow link; resume covers the rest
+PDF_MAX_FAILURES = 5     # consecutive failures before giving up on the batch
 
 # Ranking
 KNN_K = 12               # neighbours used for the similarity score

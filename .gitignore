@@ -36,6 +36,13 @@ data/*
 #   labels.json      legacy decisions         -> migration input only
 #   cron.log         whatever the weekly job printed
 
+# -------------------------------------------------------------------- pdfs/
+# Downloaded papers. Hundreds of megabytes of third-party content that arXiv
+# licenses to readers but does not grant anyone the right to redistribute, so
+# it must not end up in a repo. `download` refetches whatever is missing, and
+# skips whatever is already there, so nothing is lost by not tracking it.
+pdfs/
+
 # ------------------------------------------------------------------- python
 .venv/
 venv/

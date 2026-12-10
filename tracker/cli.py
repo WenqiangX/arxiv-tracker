@@ -2,9 +2,10 @@
 import argparse
 import json
 import sys
+from pathlib import Path
 
-from . import (config, diff, history, jsonl, library, merge, migrate, pipeline,
-               record, related, store, tagger, trends, vocab)
+from . import (config, diff, downloader, history, jsonl, library, merge,
+               migrate, pipeline, record, related, store, tagger, trends, vocab)
 from .util import log, setup_console
 
 
@@ -250,6 +251,11 @@ def cmd_sync(a):
         print(f"  notes updated from the txt : {len(res['txt_notes_updated'])}")
     if res.get("retagged"):
         print(f"  retagged                   : {len(res['retagged'])}")
+    if res.get("tombstones"):
+        print(f"  tombstones (treated as 已拒绝): {res['tombstones']}")
+        print("  Deleted papers count as rejects everywhere a decision is read:")
+        print("  the review queue shows them under 已拒绝, a re-rank leaves them")
+        print("  alone, and the ranker keeps them as explicit negatives.")
     if res.get("vocab_mismatch"):
         print("\n  note: the other machine has a different tag vocabulary. Tags were")
         print("  recomputed locally, so nothing is lost; the two will agree once")
@@ -296,6 +302,131 @@ def cmd_drop(a):
 def cmd_snapshot(a):
     res = library.export_snapshot()
     print(f"{res['records']} records -> {res['path']}  ({res['bytes'] / 1048576:.2f} MB)")
+    return 0
+
+
+def _hms(seconds):
+    s = int(seconds)
+    if s < 60:
+        return f"{s}s"
+    if s < 3600:
+        return f"{s // 60}m {s % 60}s"
+    return f"{s // 3600}h {(s % 3600) // 60}m"
+
+
+def cmd_download(a):
+    """Fetch the PDFs of papers you kept, skipping anything already on disk."""
+    directory = Path(a.dir).expanduser() if a.dir else config.pdf_dir()
+
+    if a.status:
+        st = downloader.status(directory=directory)
+        print(f"directory      : {st['directory']}"
+              f"{'' if st['exists'] else '  (not created yet)'}")
+        print(f"saved papers   : {st['saved']}")
+        print(f"downloaded     : {st['downloaded']}")
+        print(f"still to fetch : {st['pending']}"
+              f"   (about {_hms(st['pending'] * a.sleep)} at {a.sleep:g}s apart)")
+        print(f"on disk        : {st['files']} file(s), {_kb(st['bytes'])}")
+        if st["partials"]:
+            print(f"part-downloaded: {len(st['partials'])}, {_kb(st['partial_bytes'])}"
+                  f"  (these resume on the next run)")
+        if st["stale"]:
+            print(f"now rejected   : {st['stale']} file(s) whose paper you have since "
+                  f"rejected or deleted")
+            print("                 nothing is removed; './arxiv-tracker download "
+                  "--list-stale' lists them")
+        return 0
+
+    if a.rename:
+        rows = downloader.rename_existing(directory=directory, dry_run=a.dry_run)
+        if not rows:
+            print(f"every PDF in {directory} already follows "
+                  f"<arxiv_id>-<title>.pdf")
+            return 0
+        print(f"{len(rows)} file(s) to rename"
+              f"{' (dry run)' if a.dry_run else ''}:\n")
+        for r in rows:
+            print(f"  {r['from']}")
+            print(f"    -> {r['to']}" + (f"   SKIPPED: {r['error']}"
+                                         if r["error"] else ""))
+        skipped = [r for r in rows if r["error"]]
+        if skipped:
+            print(f"\n  {len(skipped)} skipped; resolve those by hand.")
+        return 0
+
+    if a.list_stale:
+        rows = downloader.stale(directory=directory)
+        if not rows:
+            print("no downloaded PDF belongs to a rejected or deleted paper.")
+            return 0
+        print(f"{len(rows)} file(s) whose paper is no longer in the reading list.")
+        print("Nothing here is deleted - this is a list for you to act on.\n")
+        for r in rows:
+            print(f"  {_kb(r['bytes']):>9}  [{r['status']}]  {r['filename']}")
+        print(f"\n  they are all in {directory}")
+        return 0
+
+    sel = downloader.select(tags=a.tag, ids=a.id, directory=directory, limit=a.limit)
+    for u in sel["unknown"]:
+        log(f"  note: {u} is not in the library")
+    for s in sel["skipped"]:
+        log(f"  skipping {s['arxiv_id']}: status is {s['reason']}")
+
+    if not sel["todo"]:
+        print(f"nothing to download. {len(sel['already'])} of the selected papers "
+              f"are already in {directory}")
+        return 0
+
+    print(f"{len(sel['todo'])} paper(s) to download into {directory}")
+    print(f"{len(sel['already'])} already there; rejected and deleted papers are skipped")
+    print(f"{a.sleep:g}s between requests (arxiv.org/robots.txt asks for "
+          f"Crawl-delay: {config.PDF_SLEEP:g}), so about "
+          f"{_hms(len(sel['todo']) * a.sleep)}")
+    print("Ctrl+C is safe: a part-downloaded file resumes on the next run.\n")
+
+    if a.dry_run:
+        for i, r in enumerate(sel["todo"][:a.preview], 1):
+            print(f"{i:>4}. {r['arxiv_id']}  {r.get('published') or '—'}  "
+                  f"{r.get('title', '')[:70]}")
+        if len(sel["todo"]) > a.preview:
+            print(f"      ... {len(sel['todo']) - a.preview} more")
+        print("\ndry run - nothing was downloaded")
+        return 0
+
+    if a.sleep < config.PDF_SLEEP:
+        log(f"  warning: {a.sleep:g}s is below the Crawl-delay of "
+            f"{config.PDF_SLEEP:g}s that arxiv.org/robots.txt asks for.")
+
+    def event(kind, d):
+        if kind == "start":
+            print(f"[{d['n']}/{d['total']}] {d['arxiv_id']}  {d['title'][:58]}")
+            return
+        if d["status"] == "done":
+            extra = f", resumed from {_kb(d['resumed_from'])}" if d.get("resumed") else ""
+            print(f"          ok  {_kb(d.get('bytes', 0))}{extra}"
+                  f"  -> {d.get('filename', '')}")
+        elif d["status"] == "exists":
+            print(f"          already downloaded")
+        else:
+            print(f"          FAILED: {d.get('error', 'unknown')}")
+
+    res = downloader.run(tags=a.tag, ids=a.id, directory=directory,
+                         sleep=a.sleep, limit=a.limit, on_event=event)
+
+    print(f"\n  downloaded : {len(res['done'])}")
+    print(f"  failed     : {len(res['failed'])}")
+    for f in res["failed"][:10]:
+        print(f"    {f['arxiv_id']}: {f.get('error', '')}")
+    if len(res["failed"]) > 10:
+        print(f"    ... {len(res['failed']) - 10} more")
+    st = downloader.status(directory=directory)
+    print(f"  still to go : {st['pending']}")
+    if res["failed"]:
+        print("\n  Run the command again to retry the failures; finished papers")
+        print("  are not downloaded twice.")
+    # Failures alone are not an error exit: a long batch that fetched most of
+    # the papers succeeded at what it was asked to do, and the weekly cron
+    # should not report a red run because one paper timed out.
     return 0
 
 
@@ -505,6 +636,34 @@ def main(argv=None):
     sn = sub.add_parser("snapshot",
                         help="refresh papers.jsonl from the local library without merging")
     sn.set_defaults(fn=cmd_snapshot)
+
+    dl = sub.add_parser("download",
+                        help="download the PDFs of papers you kept "
+                             "(resumable; skips what you already have)")
+    dl.add_argument("--limit", type=int, default=None,
+                    help="download at most N papers this run")
+    dl.add_argument("--tag", nargs="+", default=None,
+                    help="only papers carrying one of these tags")
+    dl.add_argument("--id", nargs="+", default=None,
+                    help="only these arXiv ids")
+    dl.add_argument("--sleep", type=float, default=config.PDF_SLEEP,
+                    help=f"seconds between requests (default {config.PDF_SLEEP:g}, "
+                         f"the Crawl-delay arxiv.org/robots.txt asks for)")
+    dl.add_argument("--dir", default=None,
+                    help=f"where to put the PDFs (default {config.pdf_dir().name}/)")
+    dl.add_argument("--dry-run", action="store_true",
+                    help="list what would be downloaded, without connecting")
+    dl.add_argument("--preview", type=int, default=20,
+                    help="rows printed by --dry-run")
+    dl.add_argument("--status", action="store_true",
+                    help="how many are downloaded, pending or part-downloaded")
+    dl.add_argument("--list-stale", action="store_true",
+                    help="list downloaded PDFs whose paper you have since "
+                         "rejected or deleted (read-only; deletes nothing)")
+    dl.add_argument("--rename", action="store_true",
+                    help="rename already-downloaded files to "
+                         "<arxiv_id>-<title>.pdf (combine with --dry-run to preview)")
+    dl.set_defaults(fn=cmd_download)
 
     tg = sub.add_parser("tags", help="list tag usage, or explain one paper's tags")
     tg.add_argument("--min", type=int, default=1, help="hide tags under N papers")

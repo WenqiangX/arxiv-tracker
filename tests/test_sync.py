@@ -136,6 +136,58 @@ def main():
         ok &= check(recs["2501.00001"]["status"] == "dropped",
                     "and a later sync does not revive it from the txt")
 
+        print("rule 4c: a tombstone reads as 已拒绝 everywhere a decision is read")
+        # A deleted paper used to vanish from the label map, which left it
+        # looking unjudged: the review queue showed it as pending, a re-rank
+        # scored it back into the queue, and the ranker lost it as an explicit
+        # negative. Deleting is the strongest "no" there is, so it has to reach
+        # all three.
+        labels = store.load_labels()
+        ok &= check(labels.get("2501.00001", {}).get("label") == "reject",
+                    f"tombstone labelled reject (got {labels.get('2501.00001')})")
+        ok &= check(labels["2501.00001"]["dropped"] is True, "flagged as a deletion")
+        ok &= check(labels["2501.00001"]["reason"] == "test",
+                    "the deletion reason is carried, separately from note")
+        ok &= check(labels["2501.00001"]["note"] == "",
+                    "and is NOT exposed as the note (the UI's note box binds to it)")
+        ok &= check("2501.00001" in store.negative_ids(),
+                    "counted as an explicit negative for the ranker")
+        ok &= check("2501.00001" not in store.positive_ids(),
+                    "and not as a positive")
+        # The re-rank filters on `a not in labels`, so being in the map is what
+        # keeps a deleted paper out of the re-scored pool.
+        ok &= check("2501.00001" not in [a for a in ["2501.00001", "2501.00002"]
+                                         if a not in labels],
+                    "excluded from the re-rank's pending pool")
+
+        print("rule 4d: undo does not revive a tombstone")
+        store.set_label("2501.00001", None)
+        recs = library.load_records()
+        ok &= check(recs["2501.00001"]["status"] == "dropped",
+                    f"still a tombstone after undo (got {recs['2501.00001']['status']})")
+        # The paper's line was removed from the txt in rule 4, so put it back:
+        # a txt-sourced tombstone with its line still present is exactly the
+        # case that used to resurrect as "saved" on undo.
+        write_txt(config.HISTORY_TXT, [
+            (1, "2501.00001", "DexGrasp 以触觉为输入，输出灵巧抓取策略。"),
+            (2, "2501.00002", "一篇 VLA 综述。"),
+        ])
+        library.sync()
+        store.set_label("2501.00001", None)
+        recs = library.load_records()
+        ok &= check(recs["2501.00001"]["status"] == "dropped",
+                    "a txt line does not revive it on undo either")
+        res = library.sync()
+        ok &= check(res.get("tombstones") == 1,
+                    f"sync reports the tombstone count (got {res.get('tombstones')})")
+
+        print("rule 4e: an explicit accept can still restore a deleted paper")
+        store.set_label("2501.00001", "accept", note="改主意了")
+        recs = library.load_records()
+        ok &= check(recs["2501.00001"]["status"] == "saved",
+                    "a deliberate accept brings it back")
+        library.drop("2501.00001", reason="test")   # back to a tombstone
+
         print("rule 5: a UI accept not yet exported is kept, not deleted")
         store.set_label("2501.00003", "accept", note="UI 里接受的论文")
         library.sync()

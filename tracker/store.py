@@ -67,26 +67,43 @@ def save_history(entries):
 # functions are a thin translation so pipeline.py and server.py keep working.
 #
 #   accept -> status "saved"      reject -> status "rejected"
+#   dropped (tombstone) -> also reject: a deletion is a stronger "no" than a
+#   reject, and every consumer here wants the same answer for both.
 #   clearing a label -> the record is dropped if the UI created it, otherwise
-#   it reverts to "saved", since it came from Paper_Reading.txt.
+#   it reverts to "saved", since it came from Paper_Reading.txt. A tombstone is
+#   never cleared this way.
 
 def load_labels():
-    """{arxiv_id: {"label", "ts", "note", "source"}} derived from the store."""
+    """{arxiv_id: {"label", "ts", "note", "source", "dropped", "reason"}}.
+
+    A tombstone reports as "reject". It used to be skipped entirely, which left
+    a deliberately deleted paper looking unjudged: the review queue showed it as
+    pending, `rerank` re-scored it back into the queue, and the ranker lost it
+    as an explicit negative. Deleting a paper is the strongest signal you can
+    give that you do not want it, so it has to reach every one of those.
+
+    The deletion reason is kept out of `note` on purpose. `drop()` stores the
+    reason there, and `note` is what the UI's note box binds to - rendering it
+    would invite editing it, which writes a reason back onto a tombstone.
+    """
     from . import library, record
     out = {}
     for aid, r in library.load_records().items():
         st = r.get("status")
         if st == record.SAVED:
             label = "accept"
-        elif st == record.REJECTED:
+        elif st in (record.REJECTED, record.DROPPED):
             label = "reject"
         else:
             continue
+        dropped = st == record.DROPPED
         out[aid] = {
             "label": label,
-            "note": r.get("note", ""),
+            "note": "" if dropped else r.get("note", ""),
             "source": r.get("source", "") or "ui",
             "ts": r.get("decided") or r.get("updated") or "",
+            "dropped": dropped,
+            "reason": r.get("note", "") if dropped else "",
         }
     return out
 
@@ -105,6 +122,13 @@ def set_label(arxiv_id, label, note="", source="ui"):
         recs = library.load_records()
         r = recs.get(arxiv_id)
         if r is None:
+            return load_labels()
+        # Clearing a label must not revive a tombstone. Undo is for a decision
+        # you just made in the queue; a deletion is a separate, explicit act,
+        # and a txt-sourced paper would otherwise come back as "saved" merely
+        # because its line is still in Paper_Reading.txt. To restore one,
+        # accept it deliberately.
+        if r.get("status") == record.DROPPED:
             return load_labels()
         if (r.get("source") or "ui") == "txt":
             library.set_status(arxiv_id, record.SAVED, source=r.get("source"))
@@ -151,8 +175,17 @@ def positive_ids(history=None):
 
 
 def negative_ids():
+    """Explicit negatives for the ranker: rejects and tombstones alike.
+
+    A tombstone counts because deleting a paper is a stronger "no" than
+    rejecting one. It carries no title or abstract, though, so the callers that
+    vectorise these ids fall back to the metadata cache and skip whatever has
+    neither - see pipeline.run().
+    """
     from . import library, record
-    return library.ids_with_status(record.REJECTED)
+    recs = library.load_records()
+    return (library.ids_with_status(record.REJECTED, recs)
+            | library.ids_with_status(record.DROPPED, recs))
 
 
 def judged_ids():

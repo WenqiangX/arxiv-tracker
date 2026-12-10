@@ -143,6 +143,22 @@ arxiv tracker/
 
 这会写一条删除标记（墓碑），同步后另一台机器上也会删掉。墓碑只留 id 和删除原因，不留标题摘要。
 
+**墓碑一律按「已拒绝」处理。** 删除是比「不感兴趣」更强的否定，所以凡是读「决定」的地方都这样看它：
+
+| 地方 | 墓碑的表现 |
+|---|---|
+| 本周筛选页 | 出现在「已拒绝」那一栏，并注明是已删除的（不能用 `u` 撤销） |
+| 「重新排序」 | 不重新打分，不会再被提回队列 |
+| 每周 `run` | 不会重新入队 |
+| 排序模型 | 当作**显式负例**，和 `rejected` 同等待遇（权重 4 倍于普通背景论文） |
+| PDF 下载器 | 不下载；先下过的不删，等你统一清理 |
+
+`sync` 会在报告里打印墓碑的篇数，所以命令行上一眼能看到这些都同步到了。
+
+要恢复一篇删掉的论文，在本周筛选页点「✓ 感兴趣」—— 撤销（`u`）**不会**把墓碑翻回来。
+删除是显式动作，不该被一次撤销顺手取消；尤其这篇论文的那一行多半还在 `Paper_Reading.txt` 里，
+而 txt 不参与跨机器同步，跟着它复活会让两台机器的库分叉。
+
 **冲突怎么仲裁**：先比 `updated`（都转成 UTC 比），一样就按 `dropped` > `rejected` > `saved`，还一样就按机器 id 的字典序。三级兜底是为了保证两台机器合并出**完全相同**的结果 —— 否则永远收敛不了。合并报告写在 `data/last-merge.json`。
 
 ### 查状态
@@ -251,6 +267,7 @@ tag 来自 [tracker/vocab.py](tracker/vocab.py) 的**受控词表**（约 76 个
 | 库里改了 tag | 以库为准，永久保留 |
 | UI 接受但还没导出到 txt | 保留，不会被当成"已删除" |
 | 已标为不感兴趣，但 txt 里还有那一行 | 保持「不感兴趣」，不会被 txt 翻回来 |
+| 已删除（墓碑），但 txt 里还有那一行 | 保持已删除，按「已拒绝」处理；撤销也不会复活 |
 
 第二行是和旧版本**相反**的行为，原因见同步那一节：txt 不跨机器同步，跟着它删会把另一台机器的库洗掉。
 
@@ -259,13 +276,120 @@ tag 来自 [tracker/vocab.py](tracker/vocab.py) 的**受控词表**（约 76 个
 这些规则都有测试：
 
 ```bash
-.venv/bin/python tests/test_sync.py      # txt 吸收、打 tag、删除语义
+.venv/bin/python tests/test_sync.py      # txt 吸收、打 tag、删除语义、墓碑=已拒绝
 .venv/bin/python tests/test_merge.py     # 跨机器合并：规则 + 收敛性 + 幂等性
 .venv/bin/python tests/test_diff.py      # incoming：差异分类 + 预测和 sync 实际结果一致
 .venv/bin/python tests/test_related.py   # 相关论文：四个信号 + 系列判定
+.venv/bin/python tests/test_download.py  # PDF 下载：选取规则 + 命名 + 续传 + 截断判定
 ```
 
 Windows 上用 `.venv\Scripts\python tests\test_sync.py`。
+
+## 下载 PDF
+
+把你收录的论文下载到本地 `pdfs/`，一篇一个文件，命名是 `<arxiv编号>-<标题>.pdf`：
+
+```bash
+./arxiv-tracker download                 # 下全部 saved，跳过已经下过的
+./arxiv-tracker download --limit 20      # 先下 20 篇试试
+./arxiv-tracker download --dry-run       # 只列出会下哪些 + 预计耗时，不联网
+./arxiv-tracker download --status        # 已下 / 待下 / 下到一半的
+```
+
+**只下你收录的（`saved`）。** 标为「不感兴趣」(`rejected`) 和已删除 (`dropped` 墓碑) 的都不下。
+**已经下过的也不会再下** —— 中断之后重跑只补缺口。
+
+### 文件名
+
+```
+2612.04860-QLIMB_End-to-End_Whole-Body_Control_for_Quadruped_Loco-Manipulation_and_Balance.pdf
+└── 编号 ──┘└─────────────────────── 标题（空格换成 _，过长截断）──────────────────────┘
+```
+
+编号在前，所以文件按论文排序而不是按标题的首字母；标题在后，因为一目录纯编号在
+访达/资源管理器里没法看 —— 而那才是你真正打开它们的地方。
+
+标题超过 80 字符会在**词的边界**截断，所以看起来是「标题短了」而不是「文件名坏了」。
+`/ : * ? " < > |` 这些文件系统不接受的字符会被去掉，结尾的点和空格也会去掉（Windows 会悄悄吞掉它们）。
+
+**判断「下过没有」只看编号，不看标题。** 否则 arXiv 改了标题、或者你刷新了元数据缓存之后，
+期望的文件名就变了，24 MB 会被重下一遍。所以论文改名后，已有的文件保持原名，不会重复下载。
+
+已经下过的旧文件（或者标题变了的）可以一次性改名：
+
+```bash
+./arxiv-tracker download --rename --dry-run   # 先看会改成什么
+./arxiv-tracker download --rename             # 真改
+```
+
+同一篇论文如果出现两个文件，`--rename` 会**报告冲突而不动手** —— 自动选一个等于悄悄丢掉一份下载。
+
+**先下载、后打标记的文件不会被删**，留给你统一清理。想知道是哪些：
+
+```bash
+./arxiv-tracker download --list-stale    # 只读，一个文件都不动
+```
+
+### 断点续传
+
+两层，所以一次跑几小时的任务中间断了也能接上：
+
+| 粒度 | 怎么续 |
+|---|---|
+| 单个文件内 | 下到一半的存成 `<编号>.pdf.part`，重跑时发 `Range: bytes=N-` 从断点接着下 |
+| 整批之间 | 磁盘上没有这个编号的 `.pdf` 就算没下过，所以中断、删文件、换机器都能自然续上 |
+
+`.part` 的名字里**只有编号没有标题**：续传要先找到这个半成品，而标题可能在中途变掉；
+标题是在改成最终名字那一刻才加上的。
+
+续传时带 `If-Range: <etag>`：万一这篇论文期间出了新版本，服务器会重发整个文件而不是接着给，
+否则两个版本的字节会被拼在一起，拼出一个谁也打不开的 PDF。
+
+`.part` 只有在**字节数对得上、开头是 `%PDF-`、结尾有 `%%EOF`** 之后才会原子改名成 `.pdf`。
+光看字节数不够 —— 一个报错页面或者在某个边界断掉的连接，都会留下一个长度看起来合理的文件。
+半个 PDF 一旦用了最终文件名，下次就会被当成已完成，永远坏在那儿。
+
+`Ctrl+C` 随时可以停，当前的 `.part` 留在盘上，下次接着下。
+
+### 关于 arXiv 的爬虫策略
+
+间隔默认 **15 秒**，这个数字不是拍的，来自 <https://arxiv.org/robots.txt>：
+
+```
+# Indiscriminate automated downloads from this site are not permitted
+User-agent: *
+Crawl-delay: 15
+Allow: /pdf
+```
+
+所以：
+
+- **15 秒间隔**（`--sleep` 能调，但低于 15 会打警告）。注意这和 API 的 3 秒**不是一回事**，
+  两台主机、两套规则，别混用。
+- PDF 从 `arxiv.org/pdf/<id>` 取，正是 robots.txt 里 `Allow` 的路径。
+- **不从 `export.arxiv.org` 取** —— 那台主机的 robots.txt 是 `Disallow: /`，它是给 API 用的。
+- 带项目自己的 User-Agent，不伪装浏览器。
+- 收到 `429` / `503` 按响应里的 `Retry-After` 等，没给就退避到 60 秒。
+- 连续失败 5 篇就停下来报错，不对着站点反复敲。
+- 串行下载，不并发：15 秒间隔下并发没有任何意义，单连接也是最礼貌的形状。
+
+库里现在 1819 篇 `saved`，按 15 秒算约 **7.6 小时**（`--dry-run` 会把估算打出来）。
+慢是设计的一部分，不是性能问题；它可以随时中断、分几天跑完。
+
+```bash
+./arxiv-tracker download --tag vla --limit 50   # 按 tag 挑一批先下
+./arxiv-tracker download --id 2510.07773        # 只下指定的几篇
+./arxiv-tracker download --dir /Volumes/ext/pdf # 放到外部硬盘
+```
+
+`pdfs/` 不进版本库（见 [.gitignore](.gitignore)）：几百 MB 的第三方内容，
+arXiv 授权你阅读，但没有授权任何人再分发。
+
+规则有测试，全部离线（桩掉 HTTP，不碰 arxiv.org）：
+
+```bash
+.venv/bin/python tests/test_download.py   # 选取规则 + 命名 + 续传 + 截断判定 + 限速
+```
 
 ## 趋势与展望
 
@@ -320,6 +444,17 @@ export ARXIV_TRACKER_MODEL=claude-sonnet-5-5   # 可选
 ./arxiv-tracker stats             # 数据量 + 跨机器同步状态
 ./arxiv-tracker enrich            # 单独补齐历史论文的英文元数据
 ./arxiv-tracker export            # 把已接受的论文按原格式追加回 Paper_Reading.txt
+
+./arxiv-tracker download          # 下载收录论文的 PDF 到 pdfs/（可中断续传）
+  --limit 20        本次最多下几篇
+  --tag vla         只下带某个 tag 的
+  --id 2510.07773   只下指定的几篇
+  --sleep 15        间隔秒数（默认 15 = arXiv 的 Crawl-delay，调低会警告）
+  --dir PATH        换存储目录
+  --dry-run         只列出会下哪些 + 预计耗时，不联网
+  --status          已下 / 待下 / 下到一半的统计
+  --list-stale      列出已下载但已被拒绝/删除的文件（只读，不删）
+  --rename          把已有文件改成 <编号>-<标题>.pdf（配 --dry-run 预览）
 
 # 跨机器
 ./arxiv-tracker incoming          # 看 papers.jsonl 里有什么 + 和本机的差异（只读）
@@ -390,6 +525,8 @@ taskkill /PID <上面查到的PID> /F   # Windows
 
 **本机的**（不用拷，重建只花时间）：
 
+- `pdfs/` — 下载的 PDF，命名 `<编号>-<标题>.pdf`。`pdfs/.index.json` 记 etag、字节数和文件名，
+  只用于展示；**判断有没有下过只看磁盘上有没有这个编号的文件**，所以这个索引丢了也不影响。
 - `data/meta_cache.json` — arXiv 元数据缓存（11 MB）。只增不减，所以第二次跑很快。
 - `data/candidates.json` — 本周队列 + 完整候选池 id。
 - `data/history.json` — 保留给外部工具用的解析结果。
@@ -406,6 +543,7 @@ taskkill /PID <上面查到的PID> /F   # Windows
 | `Paper_Reading.txt` | 你自己的阅读记录（群聊导出里有真实姓名）。格式见 `Paper_Reading.example.txt` |
 | `papers.jsonl` | 论文库，带你的全部中文备注 |
 | `data/` 下全部 | 生成的、本机的，或者就是论文库本身 |
+| `pdfs/` 下全部 | 几百 MB 的第三方内容；arXiv 授权阅读，但没授权再分发 |
 | `.venv/` | 190 MB 的依赖，`setup.sh` 重建 |
 
 `papers.jsonl` 不进 git 还有一个额外的原因：它本来就是你**手动拷来拷去**的那个文件。交给 git 管的话，等于在三方合并之上又叠了一套同步机制，而且一次 `git checkout` 就可能把你的论文库悄悄退回旧版本。
@@ -416,7 +554,7 @@ taskkill /PID <上面查到的PID> /F   # Windows
 
 | 字段 | 含义 |
 |------|------|
-| `status` | `saved` 收录 / `rejected` 不感兴趣 / `dropped` 已删除的墓碑 |
+| `status` | `saved` 收录 / `rejected` 不感兴趣 / `dropped` 已删除的墓碑（按「已拒绝」处理，见[两台机器之间同步](#两台机器之间同步)） |
 | `tags` | 生效的主 tag（≤4）。**要改就改这个。** |
 | `tags_auto` | 词表自动算出来的结果，用于检测你是否手改过 |
 | `tags_secondary` | 过了分数线但没进前 4 的次要匹配，也参与筛选和趋势统计 |
@@ -456,6 +594,7 @@ taskkill /PID <上面查到的PID> /F   # Windows
 
 - 界面绑定在 `127.0.0.1`，**没有任何认证**。它是单用户本地工具，不要绑到 `0.0.0.0` 或暴露到公网。
 - arXiv API 调用之间固定间隔 3 秒（符合 arXiv 的使用规范），所以首次补齐 730 篇历史要半分钟左右，之后走缓存。
+- **下载 PDF 是另一套间隔：15 秒**，走的是 `arxiv.org` 而不是 API 主机，规则也不同。见[下载 PDF](#下载-pdf)。
 - recent 列表只覆盖最近约 5 个公布日。如果你隔了两周没跑，中间那一周的论文在列表里已经翻页出去了，`--days` 也救不回来——这是 arXiv 列表页本身的限制。
 
 ## 依赖
