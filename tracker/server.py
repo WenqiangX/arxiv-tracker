@@ -162,11 +162,27 @@ def api_export():
 
 # ----------------------------------------------------------- library page
 
-@app.route("/library")
-def library_page():
+def _library_view(adjacent=False):
+    """Render one shelf of the library: the main one, or the side branches.
+
+    Two shelves, one template. The flag partitions the reading list, so a paper
+    appears on exactly one of them and marking it moves it across. That is the
+    whole point of the mark being visible: a badge on a card in the same list
+    was too quiet to act as a decision.
+
+    The tag cloud counts only the shelf it sits above. It is the filter control
+    for the list underneath, so a count that included the other shelf would
+    promise papers that clicking it cannot show. The trends page is where the
+    whole library is counted together, side branches included.
+    """
     lib = library.load()
-    papers = trends.load_papers(lib)
-    undated = [p for p in library.papers(lib) if not p.get("published")]
+    papers = [p for p in trends.load_papers(lib)
+              if bool(p.get("adjacent")) == adjacent]
+    undated = [p for p in library.papers(lib)
+               if not p.get("published") and bool(p.get("adjacent")) == adjacent]
+    # How many are on the other shelf, for the link across to it.
+    other = sum(1 for p in library.papers(lib)
+                if bool(p.get("adjacent")) != adjacent)
 
     counts = {}
     for p in papers:
@@ -184,6 +200,7 @@ def library_page():
         "added": p.get("added", ""), "primary": p.get("primary", ""),
         "tags": p.get("tags", []), "tags_secondary": p.get("tags_secondary", []),
         "manual": p.get("tags_source") == "manual",
+        "adjacent": bool(p.get("adjacent")),
     } for p in papers]
 
     return render_template(
@@ -192,7 +209,19 @@ def library_page():
         updated=lib.get("updated") or "never",
         facets=vocab.FACETS,
         facet_map={t: vocab.facet_of(t) for t in vocab.all_tag_names()},
+        shelf_adjacent=adjacent, other_count=other,
     )
+
+
+@app.route("/library")
+def library_page():
+    return _library_view(adjacent=False)
+
+
+@app.route("/library/adjacent")
+def library_adjacent_page():
+    """The side-branch shelf: papers you kept but set aside."""
+    return _library_view(adjacent=True)
 
 
 @app.get("/api/related/<path:arxiv_id>")
@@ -300,6 +329,31 @@ def api_paper_tags():
     # depend on the filesystem's timestamp resolution.
     related.invalidate()
     return jsonify(ok=True, tags=tags)
+
+
+@app.post("/api/adjacent")
+def api_adjacent():
+    """Mark a paper as 旁支 - interesting, but off your current line of work.
+
+    Not a rejection and not a deletion: the paper stays in the reading list and
+    keeps counting in the tag cloud and the trends. It sinks to the bottom of
+    the listing and the downloader stops fetching its PDF.
+    """
+    d = request.get_json(force=True)
+    aid = (d.get("arxiv_id") or "").strip()
+    if not aid:
+        return jsonify(error="arxiv_id required"), 400
+    flag = d.get("adjacent", True)
+    if not isinstance(flag, bool):
+        return jsonify(error="adjacent must be true or false"), 400
+    res = library.set_adjacent(aid, flag)
+    if res is None:
+        return jsonify(error="unknown paper"), 404
+    if res.get("refused"):
+        return jsonify(error=f"只有阅读列表里的论文可以标记旁支"
+                             f"（这篇是 {res['status']}）"), 409
+    # The flag is not one of the relatedness signals, so the index stays valid.
+    return jsonify(ok=True, **res)
 
 
 @app.post("/api/drop")

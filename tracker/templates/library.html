@@ -1,6 +1,6 @@
 {% extends "base.html" %}
-{% set page = 'library' %}
-{% block title %}论文库 · arXiv Tracker{% endblock %}
+{% set page = 'adjacent' if shelf_adjacent else 'library' %}
+{% block title %}{{ '旁支论文库' if shelf_adjacent else '论文库' }} · arXiv Tracker{% endblock %}
 
 {% block headright %}
   <span class="meta">{{ total }} 篇 · 同步于 {{ updated }}</span>
@@ -15,13 +15,22 @@
 
 {% block body %}
 <div class="note">
+  {% if shelf_adjacent %}
+  这里是<b>旁支</b>：有趣，但跟你当前的研究方向无关的文章。它们没有被拒绝、也没有被删除，
+  仍然留在论文库里，<b>仍然参与趋势分析和 tag 统计</b>；只是不在主论文库里碍眼，
+  下载器也不会取它们的 PDF。点 ⇤ 可以把一篇移回<a href="/library">论文库</a>。
+  {% else %}
   tag 来自 <code>tracker/vocab.py</code> 的受控词表，按
   <span class="tag f-type">类型</span>
   <span class="tag f-direction">方向</span>
   <span class="tag f-technique">技术</span>
   三类划分，每篇最多 4 个主 tag（淡色的是次要匹配，也参与筛选）。
   改 <code>data/library.json</code> 里的 <code>tags</code> 即可覆盖，之后同步和重新打标都不会动它。
+  {% endif %}
   {% if undated %}<br>有 {{ undated }} 篇缺少 arXiv 时间，未计入。{% endif %}
+  <br><span class="meta">下面的 tag 云只统计这一边的
+  {{ total }} 篇{% if other_count %}；另一边还有 {{ other_count }} 篇{% endif %}。
+  整个论文库合起来的统计在<a href="/trends">趋势与展望</a>。</span>
 </div>
 
 <h2>Tag 云<span class="meta"> — 点击筛选，可多选（取交集）</span></h2>
@@ -43,9 +52,10 @@
 <h2 id="count">{{ total }} 篇</h2>
 <div id="list">
 {% for r in rows %}
-  <article class="card paper" data-id="{{ r.arxiv_id }}"
+  <article class="card paper{{ ' adj' if r.adjacent else '' }}" data-id="{{ r.arxiv_id }}"
            data-pub="{{ r.published }}" data-added="{{ r.added }}"
            data-title="{{ r.title|lower }}"
+           data-adjacent="{{ 1 if r.adjacent else 0 }}"
            data-tags="{{ (r.tags + r.tags_secondary)|join(' ') }}">
     <div class="sub">
       <a href="{{ r.url }}" target="_blank" rel="noopener"><b>{{ r.title }}</b></a>
@@ -63,13 +73,25 @@
       {% for t in r.tags_secondary %}<span class="tag f-{{ t|facet }} sec" data-tag="{{ t }}">{{ t }}</span>{% endfor %}
       <button class="rels" title="看论文库里跟它相关的文章（同系列 / 同作者 / 同方向）">⇢ 相关</button>
       <button class="edit" title="改这篇的主 tag（会标记为手改，同步时不会被覆盖）">✎</button>
+      {% if shelf_adjacent %}
+      <button class="adj" title="移回论文库">⇤</button>
+      {% else %}
+      <button class="adj" title="标记为旁支：有趣，但跟你当前的研究方向无关。会移到「旁支论文库」，仍参与趋势分析，但下载器不会取它的 PDF。">⇥</button>
+      {% endif %}
       <button class="drop" title="从论文库删除（会生成墓碑，同步到另一台机器）">🗑</button>
     </div>
   </article>
 {% endfor %}
 </div>
 {% if not rows %}
-<div class="empty">论文库是空的。先跑一次：<br><br><code>./arxiv-tracker sync</code></div>
+<div class="empty">
+  {% if shelf_adjacent %}
+  还没有标记为旁支的文章。<br><br>
+  <span class="meta">在<a href="/library">论文库</a>里点一篇的 ⇥，它就会移到这里。</span>
+  {% else %}
+  论文库是空的。先跑一次：<br><br><code>./arxiv-tracker sync</code>
+  {% endif %}
+</div>
 {% endif %}
 
 <aside id="panel" hidden aria-label="相关论文">
@@ -205,6 +227,34 @@ document.getElementById('sort').onchange = e=>{
   });
   sorted.forEach(c=>list.appendChild(c));
 };
+
+// Moving a paper between the two shelves. The card leaves this one, the same
+// way a deleted card does - it belongs to the other shelf now, and leaving it
+// here would contradict the page it is on. No reload: you can move several in a
+// row without the list jumping under you.
+const SHELF_ADJACENT = {{ 'true' if shelf_adjacent else 'false' }};
+
+list.addEventListener('click', async e=>{
+  const btn = e.target.closest('button.adj');
+  if(!btn) return;
+  const card = btn.closest('.paper');
+  btn.disabled = true;
+  try{
+    await postJSON('/api/adjacent',
+                   {arxiv_id: card.dataset.id, adjacent: !SHELF_ADJACENT});
+    card.remove();
+    cards = [...list.querySelectorAll('.paper')];
+    // The related panel would otherwise keep pointing at a card this shelf no
+    // longer shows.
+    if(pcur === card.dataset.id) closePanel();
+    render();
+    toast(SHELF_ADJACENT ? '已移回论文库'
+                         : '已移到旁支论文库，不会下载 PDF');
+  }catch(err){
+    toast('失败：' + err.message);
+    btn.disabled = false;
+  }
+});
 
 // ---------------------------------------------------------- related panel
 // Reading one line of work means hopping between the list and the panel, so

@@ -133,6 +133,12 @@ def _merge_one(aid, base, mine, theirs, conflicts):
     _merge_added(out, mine, theirs)
     _merge_meta(out, mine, theirs)
 
+    if out.get("status") != record.SAVED:
+        # Only a paper in the reading list can be a side branch. Carrying the
+        # flag onto a reject or a tombstone would store a value nothing reads,
+        # which then reads as a difference in every later merge and diff.
+        out["adjacent"] = False
+
     if out.get("status") == record.DROPPED:
         # A tombstone has nothing to tag. Running the manual-beats-auto rule on
         # one would stamp it manual and report a conflict over tags that will

@@ -58,6 +58,12 @@ def load(lib=None):
     Keeps the callers in server.py and cli.py working unchanged. Only `saved`
     papers are exposed - rejects and tombstones are decisions, not reading list
     entries, and nothing that renders should see them.
+
+    A side-branch paper (`adjacent`) IS exposed, flag and all. That is what
+    keeps it in the tag cloud and in the trend windows, which both read the
+    library through this one gate. Sinking it in the listing and skipping its
+    PDF are decisions for the renderer and the downloader, which read the flag
+    themselves; filtering it out here would take it out of the trends too.
     """
     if lib is not None:
         return lib
@@ -331,6 +337,43 @@ def drop(arxiv_id, reason=""):
     recs[arxiv_id] = tomb
     save_records(recs)
     return {"arxiv_id": arxiv_id, "was": was}
+
+
+def set_adjacent(arxiv_id, flag=True):
+    """Mark a paper as a side branch - 旁支 - or clear the mark.
+
+    Interesting, but not on the line of work you are on now. This is not a
+    decision about the paper: the status stays `saved`, so it stays in the
+    reading list, keeps counting in the tag cloud and the trend windows, and
+    stays a positive example for the ranker. What it changes is that the library
+    listing sinks it to the bottom and the downloader skips its PDF.
+
+    Returns None when the id is unknown, so the caller can answer 404 rather
+    than inventing a record for a paper nobody has.
+    """
+    recs = load_records()
+    r = recs.get(arxiv_id)
+    if r is None:
+        return None
+    flag = bool(flag)
+    if r.get("status") != record.SAVED:
+        # Setting it on a reject or a tombstone would store a value nothing
+        # reads. Report the refusal rather than succeeding silently.
+        return {"arxiv_id": arxiv_id, "adjacent": False, "changed": False,
+                "status": r.get("status"), "refused": "not in the reading list"}
+    if bool(r.get("adjacent")) == flag:
+        # Nothing to do. Returning early matters: touch() would otherwise stamp
+        # a fresh timestamp, which the next merge reads as an edit on this
+        # machine and could use to win a conflict it should have lost.
+        return {"arxiv_id": arxiv_id, "adjacent": flag, "changed": False,
+                "status": r.get("status")}
+    r = dict(r)
+    r["adjacent"] = flag
+    record.touch(r)
+    recs[arxiv_id] = record.normalize(r)
+    save_records(recs)
+    return {"arxiv_id": arxiv_id, "adjacent": flag, "changed": True,
+            "status": recs[arxiv_id]["status"]}
 
 
 def set_status(arxiv_id, status, note=None, meta=None, source="ui"):

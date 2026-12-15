@@ -82,12 +82,19 @@ def _desc(s):
     return tuple(-int(p) for p in s.replace("-", " ").split()) if s else ()
 
 
-def select(recs=None, tags=None, ids=None, directory=None, limit=None):
+def select(recs=None, tags=None, ids=None, directory=None, limit=None,
+           include_adjacent=False):
     """Which papers to download, newest first.
 
     `ids` names papers explicitly and is the one path that will look past the
     reading list - but still not past a decision: a rejected or deleted paper
     named by id is reported as skipped rather than silently fetched.
+
+    A side-branch paper (`adjacent`) is skipped the same way. It is still in the
+    reading list, so this is not a decision being enforced - it is that you said
+    the paper is off your current line of work, and a 24 MB PDF you will not
+    open is the one concrete cost of keeping it around. `include_adjacent=True`
+    fetches them anyway, for when you do want the batch.
     """
     recs = library.load_records() if recs is None else recs
     directory = directory or config.pdf_dir()
@@ -103,7 +110,15 @@ def select(recs=None, tags=None, ids=None, directory=None, limit=None):
         status = r.get("status")
         if status != record.SAVED:
             if wanted is not None:
-                skipped.append({"arxiv_id": aid, "reason": status})
+                skipped.append({"arxiv_id": aid, "reason": f"status is {status}"})
+            continue
+        if r.get("adjacent") and not include_adjacent:
+            # Named explicitly, so say why nothing happened. Silently returning
+            # an empty batch for an id you typed looks like a bug.
+            if wanted is not None:
+                skipped.append({"arxiv_id": aid,
+                                "reason": "marked 旁支 (side branch); "
+                                          "--include-adjacent fetches it anyway"})
             continue
         if tags:
             have = set(r.get("tags") or []) | set(r.get("tags_secondary") or [])
@@ -442,7 +457,7 @@ def save_index(entries, directory=None):
 # ---------------------------------------------------------------- the batch
 
 def run(tags=None, ids=None, directory=None, sleep=None, limit=None,
-        on_event=None):
+        on_event=None, include_adjacent=False):
     """Download every selected paper, one at a time, pausing between requests.
 
     Serial and slow on purpose: at Crawl-delay 15 there is no value in
@@ -453,7 +468,8 @@ def run(tags=None, ids=None, directory=None, sleep=None, limit=None,
     """
     directory = directory or config.pdf_dir()
     sleep = config.PDF_SLEEP if sleep is None else sleep
-    sel = select(tags=tags, ids=ids, directory=directory, limit=limit)
+    sel = select(tags=tags, ids=ids, directory=directory, limit=limit,
+                 include_adjacent=include_adjacent)
     index = load_index(directory)
 
     done, failed, consecutive = [], [], 0
@@ -508,6 +524,11 @@ def status(recs=None, directory=None):
     recs = library.load_records() if recs is None else recs
     directory = directory or config.pdf_dir()
     saved = {a for a, r in recs.items() if r.get("status") == record.SAVED}
+    # Side branches are in the reading list but are not going to be fetched, so
+    # counting them in `pending` would promise a batch that never runs and leave
+    # the number stuck at a non-zero value for ever.
+    adjacent = {a for a in saved if recs[a].get("adjacent")}
+    saved -= adjacent
 
     # Keyed on the id read back off each filename, so the counts do not depend
     # on the title a file happens to carry.
@@ -528,7 +549,13 @@ def status(recs=None, directory=None):
         "files": len(have),
         "partials": parts,
         "partial_bytes": part_bytes,
-        "stale": len(have - saved),
+        "adjacent": len(adjacent),
+        "adjacent_downloaded": len(adjacent & have),
+        # `stale` means "the paper no longer wants to be on disk". A side branch
+        # is still in the reading list, so a PDF already fetched for one is not
+        # stale - it just will not be fetched again. Hence `| adjacent` here,
+        # undoing the subtraction above for this count only.
+        "stale": len(have - (saved | adjacent)),
     }
 
 

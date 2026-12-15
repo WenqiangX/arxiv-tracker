@@ -327,6 +327,12 @@ def cmd_download(a):
         print(f"still to fetch : {st['pending']}"
               f"   (about {_hms(st['pending'] * a.sleep)} at {a.sleep:g}s apart)")
         print(f"on disk        : {st['files']} file(s), {_kb(st['bytes'])}")
+        if st["adjacent"]:
+            got = st["adjacent_downloaded"]
+            print(f"side branch    : {st['adjacent']} paper(s) marked 旁支"
+                  + (f", {got} already on disk" if got else ""))
+            print("                 excluded from the counts above; "
+                  "--include-adjacent fetches them")
         if st["partials"]:
             print(f"part-downloaded: {len(st['partials'])}, {_kb(st['partial_bytes'])}"
                   f"  (these resume on the next run)")
@@ -366,11 +372,12 @@ def cmd_download(a):
         print(f"\n  they are all in {directory}")
         return 0
 
-    sel = downloader.select(tags=a.tag, ids=a.id, directory=directory, limit=a.limit)
+    sel = downloader.select(tags=a.tag, ids=a.id, directory=directory, limit=a.limit,
+                            include_adjacent=a.include_adjacent)
     for u in sel["unknown"]:
         log(f"  note: {u} is not in the library")
     for s in sel["skipped"]:
-        log(f"  skipping {s['arxiv_id']}: status is {s['reason']}")
+        log(f"  skipping {s['arxiv_id']}: {s['reason']}")
 
     if not sel["todo"]:
         print(f"nothing to download. {len(sel['already'])} of the selected papers "
@@ -378,7 +385,8 @@ def cmd_download(a):
         return 0
 
     print(f"{len(sel['todo'])} paper(s) to download into {directory}")
-    print(f"{len(sel['already'])} already there; rejected and deleted papers are skipped")
+    print(f"{len(sel['already'])} already there; rejected and deleted papers are skipped"
+          + ("" if a.include_adjacent else ", 旁支 too"))
     print(f"{a.sleep:g}s between requests (arxiv.org/robots.txt asks for "
           f"Crawl-delay: {config.PDF_SLEEP:g}), so about "
           f"{_hms(len(sel['todo']) * a.sleep)}")
@@ -411,7 +419,8 @@ def cmd_download(a):
             print(f"          FAILED: {d.get('error', 'unknown')}")
 
     res = downloader.run(tags=a.tag, ids=a.id, directory=directory,
-                         sleep=a.sleep, limit=a.limit, on_event=event)
+                         sleep=a.sleep, limit=a.limit, on_event=event,
+                         include_adjacent=a.include_adjacent)
 
     print(f"\n  downloaded : {len(res['done'])}")
     print(f"  failed     : {len(res['failed'])}")
@@ -646,6 +655,10 @@ def main(argv=None):
                     help="only papers carrying one of these tags")
     dl.add_argument("--id", nargs="+", default=None,
                     help="only these arXiv ids")
+    dl.add_argument("--include-adjacent", action="store_true",
+                    help="also fetch papers marked 旁支 (a side branch: "
+                         "interesting, but off your current line of work); "
+                         "they are skipped by default")
     dl.add_argument("--sleep", type=float, default=config.PDF_SLEEP,
                     help=f"seconds between requests (default {config.PDF_SLEEP:g}, "
                          f"the Crawl-delay arxiv.org/robots.txt asks for)")

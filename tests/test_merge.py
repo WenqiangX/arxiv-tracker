@@ -27,9 +27,10 @@ def check(cond, msg):
 
 
 def rec(aid, status="saved", note="", tags=None, source="auto",
-        updated="2026-11-01T10:00:00+00:00", device="aaa", added="2026-01-01"):
+        updated="2026-11-01T10:00:00+00:00", device="aaa", added="2026-01-01",
+        adjacent=False):
     return record.normalize({
-        "arxiv_id": aid, "status": status, "note": note,
+        "arxiv_id": aid, "status": status, "note": note, "adjacent": adjacent,
         "tags": tags if tags is not None else ["manipulation"],
         "tags_auto": ["manipulation"], "tags_source": source,
         "title": f"Paper {aid}", "abstract": "An abstract about dexterous manipulation.",
@@ -133,6 +134,56 @@ def main():
     m, _ = merge.merge(base, mine, theirs)
     check("2" in m, "a paper the other machine has not seen is kept")
     check(m["2"]["status"] == "saved", "and keeps its status")
+
+    print("\nrule 7: the 旁支 mark merges like any other human field")
+    base = {"1": rec("1")}
+    mine = {"1": rec("1")}
+    theirs = {"1": rec("1", adjacent=True, updated="2026-11-02T10:00:00+00:00",
+                       device="bbb")}
+    m, _ = merge.merge(base, mine, theirs)
+    check(m["1"]["adjacent"] is True, "a unilateral mark travels")
+
+    # Cleared on one side, untouched on the other: the clear is the edit.
+    base = {"1": rec("1", adjacent=True)}
+    mine = {"1": rec("1", adjacent=True)}
+    theirs = {"1": rec("1", adjacent=False, updated="2026-11-02T10:00:00+00:00",
+                       device="bbb")}
+    m, _ = merge.merge(base, mine, theirs)
+    check(m["1"]["adjacent"] is False, "and so does un-marking it")
+
+    # A unilateral mark survives a newer, unrelated edit on the other side. The
+    # timestamp only arbitrates when both sides changed the same field, and for
+    # a two-valued field they cannot: if both moved away from base they moved to
+    # the same value, so there is nothing left to arbitrate. The flag therefore
+    # never reports a conflict - asserted here so that stays true.
+    base = {"1": rec("1")}
+    mine = {"1": rec("1", adjacent=True, updated="2026-11-03T10:00:00+00:00")}
+    theirs = {"1": rec("1", note="their newer note",
+                       updated="2026-11-05T10:00:00+00:00", device="bbb")}
+    m, r = merge.merge(base, mine, theirs)
+    check(m["1"]["adjacent"] is True,
+          "my mark is kept against a newer edit to another field")
+    check(m["1"]["note"] == "their newer note", "and their note still lands")
+    check(not any(c["field"] == "adjacent" for c in r["conflicts"]),
+          f"a two-valued field cannot conflict (got {r['conflicts']})")
+
+    # Both sides marking it is agreement, not a conflict, for the same reason.
+    mine = {"1": rec("1", adjacent=True, updated="2026-11-03T10:00:00+00:00")}
+    theirs = {"1": rec("1", adjacent=True, updated="2026-11-05T10:00:00+00:00",
+                       device="bbb")}
+    m, r = merge.merge(base, mine, theirs)
+    check(m["1"]["adjacent"] is True and not r["conflicts"],
+          "both machines marking it agree silently")
+
+    # The flag only means anything on a paper in the reading list, so a reject
+    # arriving from the other machine has to clear it rather than carry it.
+    base = {"1": rec("1", adjacent=True)}
+    mine = {"1": rec("1", adjacent=True)}
+    theirs = {"1": rec("1", status="rejected", adjacent=True,
+                       updated="2026-11-04T10:00:00+00:00", device="bbb")}
+    m, _ = merge.merge(base, mine, theirs)
+    check(m["1"]["status"] == "rejected" and m["1"]["adjacent"] is False,
+          f"cleared when the paper leaves the reading list (got {m['1']['adjacent']})")
 
     print("\nproperty 1: convergence - both machines compute the same result")
     base = {"1": rec("1", note="base"), "2": rec("2", note="base")}

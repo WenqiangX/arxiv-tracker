@@ -24,7 +24,11 @@ import secrets
 
 from . import config
 
-SCHEMA = 2
+# 3 adds `adjacent`. Bumped rather than slipped in quietly: `normalize` drops
+# keys it does not know, so a version 2 machine that reads one of these files
+# would silently discard the flag and hand it back cleared on the next sync.
+# The bump makes that version say so instead of losing the field in silence.
+SCHEMA = 3
 
 SAVED = "saved"          # in the reading list: rendered, and a positive example
 REJECTED = "rejected"    # explicitly not interesting: a weighted negative
@@ -35,7 +39,23 @@ STATUSES = (SAVED, REJECTED, DROPPED)
 # A deliberate deletion should not be resurrected by a concurrent save.
 STATUS_RANK = {DROPPED: 3, REJECTED: 2, SAVED: 1}
 
-HUMAN_FIELDS = ("status", "note", "tags", "tags_source", "added", "decided", "source")
+# `adjacent` - 旁支: interesting, but not on the line of work you are on now.
+#
+# A flag on a `saved` record rather than a fourth status, and that is the whole
+# design. The paper stays in the reading list, so it keeps counting in the tag
+# cloud and in every trend window with no change to the code that computes them,
+# and it stays a positive example for the ranker - you did say it was
+# interesting. What the flag changes is only what happens *because* of it: it
+# sinks to the bottom of the library listing and the downloader leaves it alone.
+#
+# As a status it would have had to be excluded from library.load(), which is the
+# one gate the trends and the tag cloud read through, and then every caller of
+# positive_ids/negative_ids/judged_ids would need an answer for a paper that is
+# neither a positive nor a negative. There is no such answer; there is also no
+# such question, because this is not a decision about the paper's fate - that is
+# what `status` is for.
+HUMAN_FIELDS = ("status", "adjacent", "note", "tags", "tags_source", "added",
+                "decided", "source")
 META_FIELDS = ("title", "abstract", "authors", "primary", "categories",
                "published", "revised", "comment")
 DERIVED_FIELDS = ("tags_auto", "tags_secondary")
@@ -44,7 +64,9 @@ BOOKKEEPING = ("arxiv_id", "updated", "device")
 FIELDS = BOOKKEEPING + HUMAN_FIELDS + META_FIELDS + DERIVED_FIELDS
 
 _LIST_FIELDS = ("authors", "categories", "tags", "tags_auto", "tags_secondary")
+_BOOL_FIELDS = ("adjacent",)
 _EMPTY = {f: [] for f in _LIST_FIELDS}
+_EMPTY.update({f: False for f in _BOOL_FIELDS})
 
 
 def now():
@@ -104,6 +126,7 @@ def blank(arxiv_id):
     rec = {f: "" for f in FIELDS}
     rec["arxiv_id"] = arxiv_id
     rec.update({f: [] for f in _LIST_FIELDS})
+    rec.update({f: False for f in _BOOL_FIELDS})
     rec["status"] = SAVED
     rec["tags_source"] = "auto"
     return rec
@@ -122,12 +145,23 @@ def normalize(rec):
         v = rec[f]
         if f in _LIST_FIELDS:
             out[f] = [str(x) for x in v] if isinstance(v, (list, tuple)) else []
+        elif f in _BOOL_FIELDS:
+            # A real bool, so `if rec["adjacent"]` means what it reads as. The
+            # string forms are accepted because they are what a hand-edited
+            # record or an older file can contain, and "false" is truthy as a
+            # string - coercing it with bool() would silently flip the flag on.
+            out[f] = v in (True, 1, "1", "true", "True", "yes")
         elif v is None:
             out[f] = ""
         else:
             out[f] = v if isinstance(v, str) else str(v)
     if out["status"] not in STATUSES:
         out["status"] = SAVED
+    # Only a paper in the reading list can be a side branch. On a reject or a
+    # tombstone the flag would be stored but never read, and would then show up
+    # as a phantom difference in every merge and every diff for ever.
+    if out["status"] != SAVED:
+        out["adjacent"] = False
     if out["tags_source"] not in ("auto", "manual"):
         out["tags_source"] = "auto"
     return out

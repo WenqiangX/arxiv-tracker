@@ -140,9 +140,43 @@ def main():
         sel = downloader.select(recs=recs, ids=["2501.00002", "2501.00003", "9999.99999"],
                                 directory=pdfs)
         ok &= check(not sel["todo"], "nothing queued")
-        ok &= check([s["reason"] for s in sel["skipped"]] == ["rejected", "dropped"],
+        ok &= check([s["reason"] for s in sel["skipped"]]
+                    == ["status is rejected", "status is dropped"],
                     f"both decisions reported (got {sel['skipped']})")
         ok &= check(sel["unknown"] == ["9999.99999"], "unknown id reported separately")
+
+        print("selection: a 旁支 paper is not downloaded")
+        adj = dict(recs)
+        adj["2501.00004"] = record.normalize(
+            dict(recs["2501.00004"], adjacent=True))
+        sel = downloader.select(recs=adj, directory=pdfs)
+        ok &= check([r["arxiv_id"] for r in sel["todo"]] == ["2501.00001"],
+                    f"side branch left out of the batch (got {sel['todo']})")
+        ok &= check(sel["skipped"] == [],
+                    "and not listed as skipped unless you named it")
+
+        print("selection: --include-adjacent fetches it anyway")
+        sel = downloader.select(recs=adj, directory=pdfs, include_adjacent=True)
+        ok &= check([r["arxiv_id"] for r in sel["todo"]]
+                    == ["2501.00004", "2501.00001"],
+                    f"both queued when asked for (got {sel['todo']})")
+
+        print("selection: naming a 旁支 paper by id says why nothing happened")
+        sel = downloader.select(recs=adj, ids=["2501.00004"], directory=pdfs)
+        ok &= check(not sel["todo"], "still not fetched")
+        ok &= check(len(sel["skipped"]) == 1 and "旁支" in sel["skipped"][0]["reason"],
+                    f"the reason names the mark (got {sel['skipped']})")
+        sel = downloader.select(recs=adj, ids=["2501.00004"], directory=pdfs,
+                                include_adjacent=True)
+        ok &= check([r["arxiv_id"] for r in sel["todo"]] == ["2501.00004"],
+                    "naming it with --include-adjacent fetches it")
+
+        print("status: a 旁支 paper is counted apart from the pending batch")
+        st = downloader.status(recs=adj, directory=pdfs)
+        ok &= check(st["adjacent"] == 1,
+                    f"the side branch is counted (got {st.get('adjacent')})")
+        ok &= check(st["pending"] == 1,
+                    f"and excluded from what is still to fetch (got {st['pending']})")
 
         print("naming: files are <arxiv_id>-<title>.pdf")
         p = downloader.pdf_path("2501.00001", pdfs, "DexGrasp: Tactile Grasping")
